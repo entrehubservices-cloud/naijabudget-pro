@@ -116,6 +116,7 @@ function SignInScreen({ onSignIn }) {
   const [email, setEmail] = useState('amina.bello@budgetwatch.ng');
   const [role, setRole] = useState('Budget & Policy Analyst');
   const [password, setPassword] = useState('demo1234');
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -253,12 +254,22 @@ function SignInScreen({ onSignIn }) {
 
             <div>
               <label className="text-xs font-bold text-slate-600 block mb-1.5">Password (Demo Mode)</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full pl-4 pr-11 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 rounded-lg transition-colors"
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
             </div>
 
             <button
@@ -843,7 +854,13 @@ export default function BudgetAnalyzerApp() {
         body: JSON.stringify({
           state: activeState,
           year: activeYear,
-          enteredBudget: totals.approved.totalExpenditure || manualStateBudget
+          entered: {
+            totalBudget: totals.approved.totalExpenditure || manualStateBudget,
+            capitalExpenditure: budgetData.approved.capitalExpenditure,
+            recurrentExpenditure: totals.approved.recurrentExpenditure,
+            igr: budgetData.approved.igr,
+            faac: budgetData.approved.faac
+          }
         })
       });
       const data = await response.json();
@@ -2803,41 +2820,27 @@ function DownloadReportModal({ onClose, onDownload, orgName, setOrgName, orgLogo
   );
 }
 
-// --- LIVE INTERNET DATA VERIFICATION MODAL ---
-function VerifyDataModal({ onClose, onRetry, loading, result, error, activeState, activeYear, enteredBudget }) {
+// --- LIVE INTERNET DATA EXTRACTION & COMPARISON MODAL ---
+function VerifyDataModal({ onClose, onRetry, loading, result, error, activeState, activeYear }) {
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[65] flex items-center justify-center p-4">
-      <div className="bg-white w-full max-w-2xl rounded-[32px] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div className="bg-white w-full max-w-3xl rounded-[32px] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
         <div className="bg-slate-900 p-6 text-white flex justify-between items-center shrink-0">
           <div className="flex items-center gap-3">
             <ShieldCheck className="text-teal-400" size={24} />
             <div>
               <h3 className="font-black text-xl leading-tight">Online Data Verification</h3>
-              <p className="text-xs text-slate-400 mt-0.5">Checking state government portals and independent sources for {activeState} State ({activeYear})</p>
+              <p className="text-xs text-slate-400 mt-0.5">Comparing your figures against published public records for {activeState} State ({activeYear})</p>
             </div>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-xl transition-colors"><X /></button>
         </div>
 
         <div className="p-6 md:p-7 space-y-5 overflow-y-auto">
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Your Entered Budget</p>
-              <p className="text-lg font-black text-slate-900">{formatCurrency(enteredBudget)}</p>
-            </div>
-            <button
-              onClick={onRetry}
-              disabled={loading}
-              className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-            >
-              {loading ? 'Checking...' : 'Check Again'}
-            </button>
-          </div>
-
           {loading && (
             <div className="py-12 flex flex-col items-center justify-center text-center">
               <Activity size={36} className="animate-spin text-teal-600 mb-3" />
-              <p className="text-sm font-bold text-slate-700">Searching official portals and public budget reports...</p>
+              <p className="text-sm font-bold text-slate-700">Extracting and comparing official figures...</p>
             </div>
           )}
 
@@ -2850,87 +2853,84 @@ function VerifyDataModal({ onClose, onRetry, loading, result, error, activeState
 
           {result && !loading && (
             <>
-              <div className={`p-4 rounded-2xl border flex items-start gap-3 ${
-                result.status === 'verified'
+              <div className={`p-4 rounded-2xl border flex items-start justify-between gap-4 ${
+                result.overallStatus === 'verified'
                   ? 'bg-teal-50 border-teal-200 text-teal-900'
-                  : result.status === 'close'
+                  : result.overallStatus === 'close'
                   ? 'bg-amber-50 border-amber-200 text-amber-900'
-                  : result.status === 'mismatch'
+                  : result.overallStatus === 'mismatch'
                   ? 'bg-red-50 border-red-200 text-red-900'
-                  : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                  : 'bg-slate-50 border-slate-200 text-slate-800'
               }`}>
-                {result.status === 'verified' ? (
-                  <CheckCircle2 size={20} className="text-teal-600 shrink-0 mt-0.5" />
-                ) : result.status === 'mismatch' ? (
-                  <ShieldAlert size={20} className="text-red-600 shrink-0 mt-0.5" />
-                ) : (
-                  <Globe size={20} className="text-indigo-600 shrink-0 mt-0.5" />
-                )}
-                <div>
-                  <p className="text-xs font-black uppercase tracking-wider">
-                    {result.status === 'verified'
-                      ? 'Verified Match Found Online'
-                      : result.status === 'close'
-                      ? 'Close Match Found Online'
-                      : result.status === 'mismatch'
-                      ? 'Difference Found Online'
-                      : 'Public Sources Ready for Review'}
-                  </p>
-                  <p className="text-sm mt-1 leading-relaxed">{result.summary}</p>
+                <div className="flex items-start gap-3">
+                  {result.overallStatus === 'verified' ? (
+                    <CheckCircle2 size={20} className="text-teal-600 shrink-0 mt-0.5" />
+                  ) : result.overallStatus === 'mismatch' ? (
+                    <ShieldAlert size={20} className="text-red-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <Globe size={20} className="text-indigo-600 shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wider">
+                      {result.overallStatus === 'verified'
+                        ? 'Data Verified'
+                        : result.overallStatus === 'close'
+                        ? 'Mostly Matching'
+                        : result.overallStatus === 'mismatch'
+                        ? 'Differences Detected'
+                        : 'No Published Figures Yet'}
+                    </p>
+                    <p className="text-sm mt-1 leading-relaxed">{result.summary}</p>
+                    {result.source && (
+                      <p className="text-xs font-semibold opacity-75 mt-1.5">Reference: {result.source}</p>
+                    )}
+                  </div>
                 </div>
+                <button
+                  onClick={onRetry}
+                  className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+                >
+                  Re-check
+                </button>
               </div>
 
-              {result.findings && result.findings.length > 0 && (
-                <div className="space-y-2.5">
-                  <h4 className="text-xs font-black uppercase tracking-widest text-slate-400">Live Public Web Matches</h4>
-                  {result.findings.map((f, idx) => (
-                    <a
-                      key={idx}
-                      href={f.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block p-4 rounded-2xl border border-slate-200 hover:border-teal-400 hover:bg-slate-50 transition-all"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="space-y-1">
-                          <span className={`inline-block text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${
-                            f.sourceType === 'State Government Portal'
-                              ? 'bg-teal-50 text-teal-700'
-                              : f.sourceType === 'Independent Source'
-                              ? 'bg-indigo-50 text-indigo-700'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}>
-                            {f.sourceType}
-                          </span>
-                          <p className="text-sm font-bold text-slate-800">{f.title}</p>
-                          <p className="text-xs text-slate-500 line-clamp-2">{f.snippet}</p>
-                        </div>
-                        <ExternalLink size={15} className="text-slate-400 shrink-0 mt-1" />
-                      </div>
-                    </a>
-                  ))}
-                </div>
-              )}
-
-              {result.referencePortals && result.referencePortals.length > 0 && (
-                <div className="space-y-2.5">
-                  <h4 className="text-xs font-black uppercase tracking-widest text-slate-400">Official Portals & Independent Budget Monitors</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {result.referencePortals.map((p, idx) => (
-                      <a
-                        key={idx}
-                        href={p.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-3.5 rounded-2xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/30 transition-all flex items-center justify-between gap-2"
-                      >
-                        <div>
-                          <p className="text-xs font-black text-slate-800">{p.name}</p>
-                          <p className="text-[11px] text-slate-500">{p.category}</p>
-                        </div>
-                        <ExternalLink size={14} className="text-slate-400 shrink-0" />
-                      </a>
-                    ))}
+              {result.comparisons && result.comparisons.length > 0 && (
+                <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm border-collapse">
+                      <thead className="bg-slate-50 text-slate-500 text-[11px] font-black uppercase tracking-wider">
+                        <tr>
+                          <th className="py-3 px-4 border-b border-slate-200">Budget Item</th>
+                          <th className="py-3 px-4 border-b border-slate-200 text-right">Your Figure</th>
+                          <th className="py-3 px-4 border-b border-slate-200 text-right">Published Figure</th>
+                          <th className="py-3 px-4 border-b border-slate-200 text-right">Difference</th>
+                          <th className="py-3 px-4 border-b border-slate-200 text-right">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {result.comparisons.map((row, idx) => (
+                          <tr key={idx} className="hover:bg-slate-50/70">
+                            <td className="py-3 px-4 font-bold text-slate-800">{row.label}</td>
+                            <td className="py-3 px-4 text-right font-semibold text-slate-700">{formatShortCurrency(row.entered)}</td>
+                            <td className="py-3 px-4 text-right font-semibold text-slate-900">{formatShortCurrency(row.verified)}</td>
+                            <td className={`py-3 px-4 text-right font-bold ${row.status === 'match' ? 'text-teal-600' : row.status === 'close' ? 'text-amber-600' : 'text-red-600'}`}>
+                              {row.difference === 0 ? '₦0' : `${row.difference > 0 ? '+' : ''}${formatShortCurrency(row.difference)} (${row.variancePct > 0 ? '+' : ''}${row.variancePct}%)`}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <span className={`inline-block px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
+                                row.status === 'match'
+                                  ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                                  : row.status === 'close'
+                                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                  : 'bg-red-50 text-red-700 border border-red-200'
+                              }`}>
+                                {row.status === 'match' ? 'Match' : row.status === 'close' ? 'Close' : row.status === 'missing' ? 'Missing' : 'Differs'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
