@@ -7,7 +7,12 @@ import {
   ArrowRight,
   ArrowLeft,
   MailCheck,
-  AlertCircle
+  AlertCircle,
+  Building2,
+  User,
+  UserPlus,
+  Trash2,
+  Users
 } from 'lucide-react';
 
 const REGISTERED_USERS_KEY = 'naijabudget_accounts_v1';
@@ -32,11 +37,15 @@ export default function SignInScreen({ onSignIn }) {
   const [showPassword, setShowPassword] = useState(false);
 
   // Create Account state
+  const [accountType, setAccountType] = useState('organization'); // 'organization' | 'individual'
   const [fullName, setFullName] = useState('');
   const [organization, setOrganization] = useState('');
   const [role, setRole] = useState('Budget & Policy Analyst');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [subAccounts, setSubAccounts] = useState([
+    { id: 1, name: '', email: '', accessRole: 'Analyst / Editor' }
+  ]);
 
   // Forgot Password state
   const [resetEmail, setResetEmail] = useState('');
@@ -49,6 +58,23 @@ export default function SignInScreen({ onSignIn }) {
     setMode(nextMode);
     setErrorMsg('');
     setResetSent(false);
+  };
+
+  const addSubAccountRow = () => {
+    setSubAccounts((prev) => [
+      ...prev,
+      { id: Date.now() + Math.random(), name: '', email: '', accessRole: 'Analyst / Editor' }
+    ]);
+  };
+
+  const updateSubAccountRow = (id, field, value) => {
+    setSubAccounts((prev) =>
+      prev.map((member) => (member.id === id ? { ...member, [field]: value } : member))
+    );
+  };
+
+  const removeSubAccountRow = (id) => {
+    setSubAccounts((prev) => prev.filter((member) => member.id !== id));
   };
 
   const handleSignInSubmit = (e) => {
@@ -69,6 +95,8 @@ export default function SignInScreen({ onSignIn }) {
       email: cleanEmail,
       role: savedProfile?.role || 'Budget & Policy Analyst',
       organization: savedProfile?.organization || '',
+      accountType: savedProfile?.accountType || 'individual',
+      teamMembers: savedProfile?.teamMembers || [],
       rememberMe,
       signedInAt: new Date().toISOString()
     });
@@ -84,17 +112,51 @@ export default function SignInScreen({ onSignIn }) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
+    const orgName = organization.trim();
+
+    const validSubAccounts =
+      accountType === 'organization'
+        ? subAccounts
+            .filter((m) => m.name.trim() || m.email.trim())
+            .map((m) => ({
+              name: m.name.trim() || nameFromEmail(m.email),
+              email: m.email.trim().toLowerCase(),
+              role: m.accessRole || 'Analyst / Editor'
+            }))
+        : [];
+
     const profile = {
       name: fullName.trim() || nameFromEmail(cleanEmail),
       email: cleanEmail,
-      organization: organization.trim(),
-      role: role || 'Budget & Policy Analyst',
+      organization: accountType === 'organization' ? orgName : '',
+      role:
+        accountType === 'organization'
+          ? `${orgName ? orgName + ' ' : ''}Admin`
+          : role || 'Budget & Policy Analyst',
+      accountType,
+      teamMembers: validSubAccounts,
       signedInAt: new Date().toISOString()
     };
 
     try {
       const accounts = JSON.parse(localStorage.getItem(REGISTERED_USERS_KEY) || '{}');
       accounts[cleanEmail] = profile;
+
+      // Register each team sub-account so team members can also sign in under the same organization
+      validSubAccounts.forEach((member) => {
+        if (member.email) {
+          accounts[member.email] = {
+            name: member.name,
+            email: member.email,
+            organization: orgName,
+            role: `${member.role}${orgName ? ' (' + orgName + ')' : ''}`,
+            accountType: 'sub-account',
+            parentOrganization: orgName,
+            signedInAt: new Date().toISOString()
+          };
+        }
+      });
+
       localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(accounts));
     } catch {
       // ignore storage errors
@@ -112,9 +174,13 @@ export default function SignInScreen({ onSignIn }) {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-4 py-10 md:py-14">
       {/* CENTERED AUTH CARD */}
-      <div className="w-full max-w-lg bg-white rounded-[32px] border border-slate-200 shadow-2xl p-8 md:p-10">
+      <div
+        className={`w-full ${
+          mode === 'signup' && accountType === 'organization' ? 'max-w-2xl' : 'max-w-lg'
+        } bg-white rounded-[32px] border border-slate-200 shadow-2xl p-8 md:p-10 transition-all`}
+      >
         {/* BRAND HEADER */}
-        <div className="flex flex-col items-center text-center mb-6">
+        <div className="flex flex-col items-center text-center mb-7">
           <div className="inline-flex items-center gap-3">
             <div className="bg-slate-900 p-2.5 rounded-xl shadow-md">
               <TrendingUp size={22} className="text-teal-400" />
@@ -125,34 +191,6 @@ export default function SignInScreen({ onSignIn }) {
             </div>
           </div>
         </div>
-
-        {/* SIGN IN / CREATE ACCOUNT TABS */}
-        {mode !== 'forgot' && (
-          <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-2xl mb-6">
-            <button
-              type="button"
-              onClick={() => switchMode('signin')}
-              className={`py-2.5 text-xs font-black rounded-xl transition-all ${
-                mode === 'signin'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode('signup')}
-              className={`py-2.5 text-xs font-black rounded-xl transition-all ${
-                mode === 'signup'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Create Account
-            </button>
-          </div>
-        )}
 
         {/* ERROR BANNER */}
         {errorMsg && (
@@ -247,41 +285,111 @@ export default function SignInScreen({ onSignIn }) {
         {/* CREATE ACCOUNT FORM */}
         {mode === 'signup' && (
           <form onSubmit={handleSignUpSubmit} className="space-y-4">
-            <div>
-              <label className="text-xs font-bold text-slate-600 block mb-1.5">Full Name</label>
-              <input
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Enter your full name"
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
-                required
-              />
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => switchMode('signin')}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 transition-colors"
+              >
+                <ArrowLeft size={14} />
+                <span>Back to Sign In</span>
+              </button>
+              <span className="text-xs font-black text-slate-900">Create Account</span>
             </div>
 
-            <div>
-              <label className="text-xs font-bold text-slate-600 block mb-1.5">Email Address</label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@organization.ng"
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
-                required
-              />
-            </div>
-
+            {/* ACCOUNT TYPE SELECTOR */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setAccountType('organization')}
+                className={`p-3.5 rounded-2xl border text-left transition-all flex items-start gap-3 ${
+                  accountType === 'organization'
+                    ? 'border-teal-500 bg-teal-50/60 ring-2 ring-teal-500/20'
+                    : 'border-slate-200 bg-slate-50 hover:bg-white'
+                }`}
+              >
+                <div
+                  className={`p-2 rounded-xl shrink-0 ${
+                    accountType === 'organization' ? 'bg-teal-600 text-white' : 'bg-white text-slate-500 border border-slate-200'
+                  }`}
+                >
+                  <Building2 size={18} />
+                </div>
+                <div>
+                  <div className="text-xs font-black text-slate-900">Organization Account</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">One main account with sub-accounts for your team</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAccountType('individual')}
+                className={`p-3.5 rounded-2xl border text-left transition-all flex items-start gap-3 ${
+                  accountType === 'individual'
+                    ? 'border-teal-500 bg-teal-50/60 ring-2 ring-teal-500/20'
+                    : 'border-slate-200 bg-slate-50 hover:bg-white'
+                }`}
+              >
+                <div
+                  className={`p-2 rounded-xl shrink-0 ${
+                    accountType === 'individual' ? 'bg-teal-600 text-white' : 'bg-white text-slate-500 border border-slate-200'
+                  }`}
+                >
+                  <User size={18} />
+                </div>
+                <div>
+                  <div className="text-xs font-black text-slate-900">Individual Account</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">Personal workspace for a single user</div>
+                </div>
+              </button>
+            </div>
+
+            {/* ORGANIZATION NAME (ONLY FOR ORGANIZATION ACCOUNT) */}
+            {accountType === 'organization' && (
               <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">Organization</label>
+                <label className="text-xs font-bold text-slate-600 block mb-1.5">Organization Name</label>
                 <input
                   type="text"
                   value={organization}
                   onChange={(e) => setOrganization(e.target.value)}
-                  placeholder="Ministry, NGO, School..."
+                  placeholder="e.g. Kaduna State Ministry of Finance, Civil Society Group"
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
+                  required
                 />
               </div>
+            )}
+
+            {/* PRIMARY USER DETAILS */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-bold text-slate-600 block mb-1.5">
+                  {accountType === 'organization' ? 'Primary Admin Name' : 'Full Name'}
+                </label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Enter full name"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600 block mb-1.5">
+                  {accountType === 'organization' ? 'Admin Email Address' : 'Email Address'}
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@organization.ng"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
+                  required
+                />
+              </div>
+            </div>
+
+            {accountType === 'individual' && (
               <div>
                 <label className="text-xs font-bold text-slate-600 block mb-1.5">Your Role</label>
                 <select
@@ -296,8 +404,9 @@ export default function SignInScreen({ onSignIn }) {
                   <option value="Student / Citizen">Student / Citizen</option>
                 </select>
               </div>
-            </div>
+            )}
 
+            {/* PASSWORDS */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-bold text-slate-600 block mb-1.5">Password</label>
@@ -344,11 +453,82 @@ export default function SignInScreen({ onSignIn }) {
               </div>
             </div>
 
+            {/* TEAM SUB-ACCOUNTS SECTION (ORGANIZATION ONLY) */}
+            {accountType === 'organization' && (
+              <div className="pt-2">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Users size={15} className="text-teal-600" />
+                    <span className="text-xs font-black text-slate-800">Team Sub-Accounts</span>
+                    <span className="text-[11px] font-medium text-slate-400">(Optional)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addSubAccountRow}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 text-xs font-bold transition-colors"
+                  >
+                    <UserPlus size={14} />
+                    <span>Add Member</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2.5 bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
+                  {subAccounts.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-2">
+                      No team sub-accounts added yet. Click "Add Member" to create sub-accounts for your team.
+                    </p>
+                  ) : (
+                    subAccounts.map((member) => (
+                      <div
+                        key={member.id}
+                        className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white p-2.5 rounded-xl border border-slate-200"
+                      >
+                        <input
+                          type="text"
+                          value={member.name}
+                          onChange={(e) => updateSubAccountRow(member.id, 'name', e.target.value)}
+                          placeholder="Team member name"
+                          className="sm:col-span-4 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-xs font-medium"
+                        />
+                        <input
+                          type="email"
+                          value={member.email}
+                          onChange={(e) => updateSubAccountRow(member.id, 'email', e.target.value)}
+                          placeholder="member@organization.ng"
+                          className="sm:col-span-4 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-xs font-medium"
+                        />
+                        <select
+                          value={member.accessRole}
+                          onChange={(e) => updateSubAccountRow(member.id, 'accessRole', e.target.value)}
+                          className="sm:col-span-3 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-xs font-medium cursor-pointer"
+                        >
+                          <option value="Admin">Admin</option>
+                          <option value="Analyst / Editor">Analyst / Editor</option>
+                          <option value="Reviewer">Reviewer</option>
+                          <option value="Viewer">Viewer</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => removeSubAccountRow(member.id)}
+                          aria-label="Remove team member"
+                          className="sm:col-span-1 flex items-center justify-center p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
             <button
               type="submit"
               className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-sm shadow-lg transition-all flex items-center justify-center gap-2 mt-2"
             >
-              <span>Create Account</span>
+              <span>
+                {accountType === 'organization' ? 'Create Organization Account' : 'Create Account'}
+              </span>
               <ArrowRight size={16} className="text-teal-400" />
             </button>
 
