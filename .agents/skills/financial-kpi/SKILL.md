@@ -1,3 +1,8 @@
+---
+name: financial-kpi
+description: Interpret financial KPIs, budget variances, revenue/expenditure ratios, and generate executive-ready fiscal commentary for dashboards and board reports.
+---
+
 # Financial KPI Dashboard (財務KPIダッシュボード解説)
 
 > Interpret financial KPIs and generate executive-ready commentary for dashboards and board reports — for CFOs, board members, and investors.

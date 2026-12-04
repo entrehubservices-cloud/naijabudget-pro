@@ -28,7 +28,14 @@ import {
   ShieldAlert,
   LineChart,
   KeyRound,
-  RotateCcw
+  RotateCcw,
+  LogOut,
+  UserCheck,
+  Eye,
+  EyeOff,
+  FileDown,
+  Lock,
+  ArrowRight
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -48,452 +55,228 @@ import {
   Tooltip,
   Legend
 } from 'recharts';
+import {
+  CHART_PALETTE,
+  STATES,
+  FISCAL_YEARS,
+  KADUNA_MDAS,
+  INITIAL_BUDGET,
+  INITIAL_ECO_CLASS,
+  SAMPLE_DATASETS,
+  parseCurrency,
+  formatCurrency,
+  formatShortCurrency,
+  sumEco,
+  sumRecurrent,
+  calculateBudgetTotals
+} from './sample-data';
+import {
+  sanitizeHumanText,
+  generateHumanObjectiveReport,
+  generateHumanAdvocacyBrief,
+  buildDownloadableHtmlReport
+} from './report-generator';
 
-// --- CONFIG & CONSTANTS ---
+// --- CONFIG ---
 const ENV_GEMINI_KEY = import.meta.env?.VITE_GEMINI_API_KEY || "";
-const STORAGE_KEY = "naijabudget_pro_workspace_v1";
+const STORAGE_KEY = "naijabudget_pro_workspace_v2";
+const USER_STORAGE_KEY = "naijabudget_demo_user_v1";
 
-const CHART_PALETTE = [
-  "#0d9488", // teal-600
-  "#4f46e5", // indigo-600
-  "#0f172a", // slate-900
-  "#f59e0b", // amber-500
-  "#06b6d4", // cyan-500
-  "#ec4899", // pink-500
-  "#8b5cf6", // violet-500
-  "#10b981"  // emerald-500
-];
+// --- DIRECT SLICE LABEL FOR PIE CHARTS ---
+const renderPieLabel = ({ cx, cy, midAngle, outerRadius, name, percent }) => {
+  if (!percent || percent < 0.02) return null;
+  const RADIAN = Math.PI / 180;
+  const radius = outerRadius + 18;
+  const x = cx + radius * Math.cos(-midAngle * RADIAN);
+  const y = cy + radius * Math.sin(-midAngle * RADIAN);
+  const pctText = `${Math.round(percent * 100)}%`;
 
-const STATES = [
-  "Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno", "Cross River",
-  "Delta", "Ebonyi", "Edo", "Ekiti", "Enugu", "FCT", "Gombe", "Imo", "Jigawa", "Kaduna", "Kano",
-  "Katsina", "Kebbi", "Kogi", "Kwara", "Lagos", "Nasarawa", "Niger", "Ogun", "Ondo", "Osun",
-  "Oyo", "Plateau", "Rivers", "Sokoto", "Taraba", "Yobe", "Zamfara"
-];
-
-const FISCAL_YEARS = Array.from({ length: 21 }, (_, i) => 2020 + i);
-
-const KADUNA_MDAS = [
-  "Justice / Attorney General",
-  "Finance",
-  "Education",
-  "Health",
-  "Local Government Affairs",
-  "Housing and Urban Development",
-  "Human Services and Social Development",
-  "Sports Development",
-  "Public Works and Infrastructure",
-  "Planning and Budget Commission",
-  "Environment & Natural Resources",
-  "Agriculture",
-  "Business, Innovation & Technology",
-  "Internal Security and Home Affairs",
-  "Youth Development"
-];
-
-const INITIAL_BUDGET = {
-  openingBalance: 0,
-  faac: 0,
-  igr: 0,
-  personnel: 0,
-  otherNonDebt: 0,
-  debtService: 0,
-  aidsAndGrants: 0,
-  cdfReceipts: 0,
-  capitalExpenditure: 0
+  return (
+    <text
+      x={x}
+      y={y}
+      fill="#1e293b"
+      textAnchor={x > cx ? 'start' : 'end'}
+      dominantBaseline="central"
+      fontSize={11}
+      fontWeight={700}
+    >
+      {`${name} (${pctText})`}
+    </text>
+  );
 };
 
-const INITIAL_ECO_CLASS = {
-  personnel: 0,
-  overhead: 0,
-  otherRecurrent: 0,
-  capital: 0
-};
+// --- DUMMY SIGN-IN SCREEN (DEMO READY) ---
+function SignInScreen({ onSignIn }) {
+  const [name, setName] = useState('Amina Bello');
+  const [email, setEmail] = useState('amina.bello@budgetwatch.ng');
+  const [role, setRole] = useState('Budget & Policy Analyst');
+  const [password, setPassword] = useState('demo1234');
 
-// --- SAMPLE DATASETS FOR INSTANT EXPLORATION ---
-const SAMPLE_DATASETS = {
-  kaduna_2025: {
-    activeState: "Kaduna",
-    activeYear: "2025",
-    manualStateBudget: 790439000000,
-    trendStartYear: 2021,
-    trendEndYear: 2025,
-    budgetData: {
-      draft: {
-        openingBalance: 18500000000,
-        faac: 255000000000,
-        igr: 112000000000,
-        personnel: 84000000000,
-        otherNonDebt: 98000000000,
-        debtService: 52000000000,
-        aidsAndGrants: 68000000000,
-        cdfReceipts: 295000000000,
-        capitalExpenditure: 515000000000
-      },
-      proposed: {
-        openingBalance: 21200000000,
-        faac: 268000000000,
-        igr: 120000000000,
-        personnel: 86500000000,
-        otherNonDebt: 102000000000,
-        debtService: 55000000000,
-        aidsAndGrants: 74000000000,
-        cdfReceipts: 307239000000,
-        capitalExpenditure: 546939000000
-      },
-      approved: {
-        openingBalance: 21200000000,
-        faac: 271400000000,
-        igr: 122800000000,
-        personnel: 87400000000,
-        otherNonDebt: 104600000000,
-        debtService: 55200000000,
-        aidsAndGrants: 75039000000,
-        cdfReceipts: 300000000000,
-        capitalExpenditure: 543239000000
-      }
-    },
-    trendData: {
-      2021: { approved: 246667000000, performance: 194800000000 },
-      2022: { approved: 278580000000, performance: 229100000000 },
-      2023: { approved: 376450000000, performance: 298400000000 },
-      2024: { approved: 458271000000, performance: 378900000000 },
-      2025: { approved: 790439000000, performance: 562100000000 }
-    },
-    mdas: [
-      {
-        id: "mda-sample-1",
-        code: "1",
-        name: "Education",
-        topAllocation: 206600000000,
-        topReleased: 162400000000,
-        allocation: { personnel: 42000000000, overhead: 18600000000, otherRecurrent: 8000000000, capital: 138000000000 },
-        released: { personnel: 39800000000, overhead: 14200000000, otherRecurrent: 6400000000, capital: 102000000000 },
-        programmes: [
-          {
-            id: "prog-sample-1a",
-            code: "1a",
-            name: "Kaduna State Universal Basic Education Board (SUBEB)",
-            topAllocation: 92000000000,
-            topReleased: 75400000000,
-            allocation: { personnel: 24000000000, overhead: 8000000000, otherRecurrent: 4000000000, capital: 56000000000 },
-            released: { personnel: 22800000000, overhead: 6800000000, otherRecurrent: 3200000000, capital: 42600000000 }
-          },
-          {
-            id: "prog-sample-1b",
-            code: "1b",
-            name: "Kaduna State University (KASU)",
-            topAllocation: 38500000000,
-            topReleased: 29200000000,
-            allocation: { personnel: 12000000000, overhead: 5500000000, otherRecurrent: 2000000000, capital: 19000000000 },
-            released: { personnel: 11400000000, overhead: 4100000000, otherRecurrent: 1500000000, capital: 12200000000 }
-          }
-        ],
-        expByFunction: [
-          { id: "ef-1", name: "Primary & Basic Education", allocation: 92000000000, released: 75400000000 },
-          { id: "ef-2", name: "Secondary & Technical Schools", allocation: 68400000000, released: 51200000000 }
-        ],
-        expByProgramme: [
-          { id: "ep-1", name: "School Infrastructure Rehabilitation", allocation: 82000000000, released: 61000000000 }
-        ],
-        sectorCapital: [
-          { id: "sc-1", name: "STEM Laboratories & Digital Classrooms", allocation: 44000000000, released: 31500000000 }
-        ]
-      },
-      {
-        id: "mda-sample-2",
-        code: "2",
-        name: "Health",
-        topAllocation: 127000000000,
-        topReleased: 96800000000,
-        allocation: { personnel: 26000000000, overhead: 15000000000, otherRecurrent: 6000000000, capital: 80000000000 },
-        released: { personnel: 24500000000, overhead: 11800000000, otherRecurrent: 4500000000, capital: 56000000000 },
-        programmes: [
-          {
-            id: "prog-sample-2a",
-            code: "2a",
-            name: "Primary Health Care Board (KSPHCB)",
-            topAllocation: 54000000000,
-            topReleased: 42100000000,
-            allocation: { personnel: 14000000000, overhead: 7000000000, otherRecurrent: 3000000000, capital: 30000000000 },
-            released: { personnel: 13200000000, overhead: 5900000000, otherRecurrent: 2400000000, capital: 20600000000 }
-          }
-        ],
-        expByFunction: [
-          { id: "ef-3", name: "Hospital & Outpatient Services", allocation: 73000000000, released: 54700000000 }
-        ],
-        expByProgramme: [
-          { id: "ep-2", name: "Maternal & Child Health Initiative", allocation: 38000000000, released: 29400000000 }
-        ],
-        sectorCapital: [
-          { id: "sc-2", name: "300-Bed Specialist Hospital Equipping", allocation: 45000000000, released: 32000000000 }
-        ]
-      },
-      {
-        id: "mda-sample-3",
-        code: "3",
-        name: "Public Works and Infrastructure",
-        topAllocation: 168500000000,
-        topReleased: 121300000000,
-        allocation: { personnel: 6500000000, overhead: 9000000000, otherRecurrent: 3000000000, capital: 150000000000 },
-        released: { personnel: 6100000000, overhead: 7200000000, otherRecurrent: 2000000000, capital: 106000000000 },
-        programmes: [],
-        expByFunction: [],
-        expByProgramme: [],
-        sectorCapital: [
-          { id: "sc-3", name: "Rural & Urban Feeder Roads Network", allocation: 112000000000, released: 79400000000 }
-        ]
-      },
-      {
-        id: "mda-sample-4",
-        code: "4",
-        name: "Agriculture",
-        topAllocation: 74200000000,
-        topReleased: 34800000000,
-        allocation: { personnel: 4200000000, overhead: 6000000000, otherRecurrent: 2000000000, capital: 62000000000 },
-        released: { personnel: 3800000000, overhead: 4100000000, otherRecurrent: 1400000000, capital: 25500000000 },
-        programmes: [],
-        expByFunction: [],
-        expByProgramme: [],
-        sectorCapital: []
-      },
-      {
-        id: "mda-sample-5",
-        code: "5",
-        name: "Finance",
-        topAllocation: 98400000000,
-        topReleased: 84200000000,
-        allocation: { personnel: 5400000000, overhead: 28000000000, otherRecurrent: 55000000000, capital: 10000000000 },
-        released: { personnel: 5100000000, overhead: 23100000000, otherRecurrent: 49500000000, capital: 6500000000 },
-        programmes: [],
-        expByFunction: [],
-        expByProgramme: [],
-        sectorCapital: []
-      },
-      {
-        id: "mda-sample-6",
-        code: "6",
-        name: "Human Services and Social Development",
-        topAllocation: 46800000000,
-        topReleased: 26900000000,
-        allocation: { personnel: 3300000000, overhead: 8500000000, otherRecurrent: 5000000000, capital: 30000000000 },
-        released: { personnel: 3100000000, overhead: 6100000000, otherRecurrent: 3200000000, capital: 14500000000 },
-        programmes: [],
-        expByFunction: [],
-        expByProgramme: [],
-        sectorCapital: []
-      }
-    ],
-    analyticsCharts: [
-      { id: 101, title: "Multi-Year Budget vs Performance", type: "composed", metric: "budget_vs_actual", selectedMdaId: "" },
-      { id: 102, title: "Revenue Composition (FAAC vs IGR vs Capital)", type: "pie", metric: "revenue_mix", selectedMdaId: "" },
-      { id: 103, title: "MDA Allocation vs Actual Released", type: "comparison", metric: "mda_comparison", selectedMdaId: "" },
-      { id: 104, title: "Budget Stage Evolution (Draft → Approved)", type: "bar", metric: "stage_variance", selectedMdaId: "" }
-    ]
-  },
-  lagos_2025: {
-    activeState: "Lagos",
-    activeYear: "2025",
-    manualStateBudget: 3366815000000,
-    trendStartYear: 2021,
-    trendEndYear: 2025,
-    budgetData: {
-      draft: {
-        openingBalance: 95000000000,
-        faac: 580000000000,
-        igr: 1890000000000,
-        personnel: 365000000000,
-        otherNonDebt: 610000000000,
-        debtService: 260000000000,
-        aidsAndGrants: 145000000000,
-        cdfReceipts: 490000000000,
-        capitalExpenditure: 1980000000000
-      },
-      proposed: {
-        openingBalance: 108000000000,
-        faac: 610000000000,
-        igr: 1970000000000,
-        personnel: 382000000000,
-        otherNonDebt: 642000000000,
-        debtService: 271000000000,
-        aidsAndGrants: 158000000000,
-        cdfReceipts: 520815000000,
-        capitalExpenditure: 2071815000000
-      },
-      approved: {
-        openingBalance: 108000000000,
-        faac: 626000000000,
-        igr: 1995000000000,
-        personnel: 385000000000,
-        otherNonDebt: 650000000000,
-        debtService: 260000000000,
-        aidsAndGrants: 162000000000,
-        cdfReceipts: 475815000000,
-        capitalExpenditure: 2071815000000
-      }
-    },
-    trendData: {
-      2021: { approved: 1163522000000, performance: 985000000000 },
-      2022: { approved: 1758196000000, performance: 1492000000000 },
-      2023: { approved: 1768014000000, performance: 1580000000000 },
-      2024: { approved: 2267976000000, performance: 1996000000000 },
-      2025: { approved: 3366815000000, performance: 2794000000000 }
-    },
-    mdas: [
-      {
-        id: "mda-lagos-1",
-        code: "1",
-        name: "Public Works and Infrastructure",
-        topAllocation: 1052000000000,
-        topReleased: 894000000000,
-        allocation: { personnel: 28000000000, overhead: 42000000000, otherRecurrent: 22000000000, capital: 960000000000 },
-        released: { personnel: 26900000000, overhead: 38100000000, otherRecurrent: 19000000000, capital: 810000000000 },
-        programmes: [],
-        expByFunction: [],
-        expByProgramme: [],
-        sectorCapital: []
-      },
-      {
-        id: "mda-lagos-2",
-        code: "2",
-        name: "Education",
-        topAllocation: 325000000000,
-        topReleased: 281000000000,
-        allocation: { personnel: 145000000000, overhead: 42000000000, otherRecurrent: 18000000000, capital: 120000000000 },
-        released: { personnel: 138000000000, overhead: 35000000000, otherRecurrent: 15000000000, capital: 93000000000 },
-        programmes: [],
-        expByFunction: [],
-        expByProgramme: [],
-        sectorCapital: []
-      },
-      {
-        id: "mda-lagos-3",
-        code: "3",
-        name: "Health",
-        topAllocation: 245000000000,
-        topReleased: 204000000000,
-        allocation: { personnel: 95000000000, overhead: 35000000000, otherRecurrent: 15000000000, capital: 100000000000 },
-        released: { personnel: 91000000000, overhead: 28000000000, otherRecurrent: 12000000000, capital: 73000000000 },
-        programmes: [],
-        expByFunction: [],
-        expByProgramme: [],
-        sectorCapital: []
-      },
-      {
-        id: "mda-lagos-4",
-        code: "4",
-        name: "Environment & Natural Resources",
-        topAllocation: 188000000000,
-        topReleased: 142000000000,
-        allocation: { personnel: 24000000000, overhead: 34000000000, otherRecurrent: 10000000000, capital: 120000000000 },
-        released: { personnel: 22500000000, overhead: 27500000000, otherRecurrent: 8000000000, capital: 84000000000 },
-        programmes: [],
-        expByFunction: [],
-        expByProgramme: [],
-        sectorCapital: []
-      }
-    ],
-    analyticsCharts: [
-      { id: 201, title: "Lagos 5-Year Fiscal Expansion", type: "composed", metric: "budget_vs_actual", selectedMdaId: "" },
-      { id: 202, title: "IGR vs FAAC Revenue Dominance", type: "pie", metric: "revenue_mix", selectedMdaId: "" },
-      { id: 203, title: "MDA Execution Leaderboard (%)", type: "bar", metric: "mda_execution", selectedMdaId: "" },
-      { id: 204, title: "Expenditure Composition", type: "pie", metric: "expenditure_split", selectedMdaId: "" }
-    ]
-  }
-};
-
-// --- UTILITY FUNCTIONS ---
-const parseCurrency = (val) => {
-  if (typeof val === 'number') return val;
-  const clean = val.toString().replace(/[^0-9.-]/g, '');
-  return clean === "" ? 0 : parseFloat(clean);
-};
-
-const formatCurrency = (val) => {
-  if (val === undefined || isNaN(val)) return "₦0.00";
-  return "₦" + Number(val).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-};
-
-const formatShortCurrency = (val) => {
-  if (val === undefined || isNaN(val)) return "₦0";
-  const abs = Math.abs(val);
-  const sign = val < 0 ? "-" : "";
-  if (abs >= 1000000000000) return sign + '₦' + (abs / 1000000000000).toFixed(2) + 'T';
-  if (abs >= 1000000000) return sign + '₦' + (abs / 1000000000).toFixed(1) + 'B';
-  if (abs >= 1000000) return sign + '₦' + (abs / 1000000).toFixed(1) + 'M';
-  if (abs >= 1000) return sign + '₦' + (abs / 1000).toFixed(1) + 'K';
-  return sign + '₦' + abs.toFixed(0);
-};
-
-const sumEco = (eco) => {
-  if (typeof eco === 'number') return eco;
-  if (!eco) return 0;
-  return (eco.personnel || 0) + (eco.overhead || 0) + (eco.otherRecurrent || 0) + (eco.capital || 0);
-};
-
-const sumRecurrent = (eco) => {
-  if (!eco || typeof eco === 'number') return 0;
-  return (eco.personnel || 0) + (eco.overhead || 0) + (eco.otherRecurrent || 0);
-};
-
-const calculateBudgetTotals = (data) => {
-  const recurrentRevenue = (data.faac || 0) + (data.igr || 0);
-  const recurrentExpenditure = (data.personnel || 0) + (data.otherNonDebt || 0) + (data.debtService || 0);
-  const otherReceipts = (data.aidsAndGrants || 0) + (data.cdfReceipts || 0);
-
-  const totalRevenue = (data.openingBalance || 0) + recurrentRevenue + otherReceipts;
-  const totalExpenditure = recurrentExpenditure + (data.capitalExpenditure || 0);
-
-  return {
-    recurrentRevenue,
-    recurrentExpenditure,
-    transferToCapital: recurrentRevenue - recurrentExpenditure,
-    otherReceipts,
-    totalRevenue,
-    totalExpenditure,
-    closingBalance: totalRevenue - totalExpenditure
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSignIn({
+      name: name.trim() || 'Demo User',
+      email: email.trim() || 'demo@naijabudget.ng',
+      role: role || 'Policy Analyst',
+      signedInAt: new Date().toISOString()
+    });
   };
-};
 
-// --- DETERMINISTIC OFFLINE FISCAL ANALYSIS ENGINE ---
-const generateDeterministicAnalysis = ({ state, year, totals, budget, mdas, mode }) => {
-  const rev = totals.approved.totalRevenue;
-  const exp = totals.approved.totalExpenditure;
-  const bal = totals.approved.closingBalance;
-  const recRev = totals.approved.recurrentRevenue;
-  const capexShare = exp > 0 ? (budget.approved.capitalExpenditure / exp) * 100 : 0;
-  const recShare = exp > 0 ? (totals.approved.recurrentExpenditure / exp) * 100 : 0;
-  const igrShare = recRev > 0 ? (budget.approved.igr / recRev) * 100 : 0;
-  const debtRatio = recRev > 0 ? (budget.approved.debtService / recRev) * 100 : 0;
+  const quickDemoLogin = (preset) => {
+    onSignIn({
+      ...preset,
+      signedInAt: new Date().toISOString()
+    });
+  };
 
-  const totalMdaAlloc = mdas.reduce((a, m) => a + (m.topAllocation || 0), 0);
-  const totalMdaRel = mdas.reduce((a, m) => a + (m.topReleased || 0), 0);
-  const overallPerf = totalMdaAlloc > 0 ? (totalMdaRel / totalMdaAlloc) * 100 : 0;
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 md:p-8">
+      <div className="w-full max-w-5xl bg-white rounded-[32px] border border-slate-200 shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-2">
+        {/* LEFT BRAND PANEL */}
+        <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-teal-950 text-white p-8 md:p-12 flex flex-col justify-between">
+          <div>
+            <div className="inline-flex items-center gap-3 mb-8">
+              <div className="bg-teal-500/20 border border-teal-400/30 p-2.5 rounded-xl">
+                <TrendingUp size={24} className="text-teal-400" />
+              </div>
+              <div>
+                <h1 className="font-black text-2xl tracking-tight leading-none">NaijaBudget Pro</h1>
+                <p className="text-[11px] font-bold text-teal-300 uppercase tracking-widest mt-1">State Budget Clarity Suite</p>
+              </div>
+            </div>
 
-  const sortedByPerf = [...mdas]
-    .filter(m => m.topAllocation > 0)
-    .map(m => ({ ...m, perf: (m.topReleased / m.topAllocation) * 100 }))
-    .sort((a, b) => a.perf - b.perf);
+            <h2 className="text-3xl md:text-4xl font-black leading-tight mb-4">
+              Public budgets made simple, visual, and easy to explain.
+            </h2>
+            <p className="text-slate-300 text-sm leading-relaxed mb-8">
+              Track state income and spending, follow ministry releases, build clear visual charts, and download plain-language reports that teachers, doctors, students, and decision makers can read in minutes.
+            </p>
 
-  const laggingMda = sortedByPerf[0];
-  const leadingMda = sortedByPerf[sortedByPerf.length - 1];
+            <div className="space-y-3">
+              {[
+                "Track Draft, Proposed, and Approved budgets side by side",
+                "Interactive charts with labeled slices and optional legends",
+                "One-click downloadable report with charts and plain-English briefs"
+              ].map((item, idx) => (
+                <div key={idx} className="flex items-center gap-3 text-sm text-slate-200">
+                  <CheckCircle2 size={18} className="text-teal-400 shrink-0" />
+                  <span>{item}</span>
+                </div>
+              ))}
+            </div>
+          </div>
 
-  if (mode === 'explanation') {
-    return [
-      `1. AGGREGATE FISCAL OVERVIEW (${state || "Selected"} State — FY ${year || "N/A"})\nThe approved fiscal envelope projects Total Revenue of ${formatCurrency(rev)} against Total Expenditure of ${formatCurrency(exp)}, resulting in a ${bal >= 0 ? "fiscal surplus" : "budget deficit"} of ${formatCurrency(Math.abs(bal))}. Recurrent Revenue stands at ${formatCurrency(recRev)}, with Internally Generated Revenue (IGR) contributing ${igrShare.toFixed(1)}% (${formatCurrency(budget.approved.igr)}) and FAAC inflows accounting for ${(100 - igrShare).toFixed(1)}% (${formatCurrency(budget.approved.faac)}).`,
-      `2. EXPENDITURE STRUCTURE & DEBT SUSTAINABILITY\nCapital Expenditure represents ${capexShare.toFixed(1)}% (${formatCurrency(budget.approved.capitalExpenditure)}) of total outlays compared to ${recShare.toFixed(1)}% (${formatCurrency(totals.approved.recurrentExpenditure)}) for Recurrent Expenditure. Debt Service obligations total ${formatCurrency(budget.approved.debtService)}, absorbing ${debtRatio.toFixed(1)}% of recurrent revenue, while Transfer to Capital Account sits at ${formatCurrency(totals.approved.transferToCapital)}.`,
-      `3. MDA ALLOCATION & EXECUTION PERFORMANCE\nAcross ${mdas.length} tracked MDA(s), aggregate approved allocations reach ${formatCurrency(totalMdaAlloc)} with ${formatCurrency(totalMdaRel)} released (${overallPerf.toFixed(1)}% overall budget execution). ${leadingMda ? `Highest release execution is recorded in ${leadingMda.name || "Unnamed MDA"} (${leadingMda.perf.toFixed(1)}%)` : "Add MDA figures to benchmark sector execution"}${laggingMda && laggingMda !== leadingMda ? `, while ${laggingMda.name || "Unnamed MDA"} trails at ${laggingMda.perf.toFixed(1)}%.` : "."}`
-    ].join("\n\n");
-  }
+          <div className="mt-10 pt-6 border-t border-white/10 flex items-center gap-2 text-xs text-slate-400">
+            <Lock size={14} className="text-teal-400" />
+            <span>Demo Preview Access: any name or email signs you right in.</span>
+          </div>
+        </div>
 
-  return [
-    `1. FISCAL VULNERABILITY & REVENUE RESILIENCE BRIEF (${state || "Selected"} State — FY ${year || "N/A"})\n${igrShare < 35 ? `At ${igrShare.toFixed(1)}% of recurrent revenue, ${state} State remains heavily exposed to federal FAAC volatility.` : `${state} State demonstrates a solid domestic revenue base with IGR at ${igrShare.toFixed(1)}% of recurrent revenue.`} ${debtRatio > 20 ? `Debt servicing consumes ${debtRatio.toFixed(1)}% of recurrent revenue, narrowing fiscal space for social services.` : `Debt servicing is contained at ${debtRatio.toFixed(1)}% of recurrent revenue, preserving room for priority investments.`} ${bal < 0 ? `The projected deficit of ${formatCurrency(Math.abs(bal))} requires transparent financing disclosures.` : `A balanced closing position of ${formatCurrency(bal)} provides stability if revenue projections materialize.`}`,
-    `2. SECTORAL EQUITY & EXECUTION GAPS\n${capexShare < 40 ? `With Capital Expenditure at ${capexShare.toFixed(1)}%, capital investment is below the 40% developmental benchmark—civil society should advocate for recurrent overhead rationalization.` : `Capital allocation is strong at ${capexShare.toFixed(1)}%, but headline allocations must translate into cash-backed releases.`} ${laggingMda ? `Immediate oversight attention is warranted for ${laggingMda.name || "Unnamed MDA"}, which has only achieved ${laggingMda.perf.toFixed(1)}% release performance (${formatCurrency(laggingMda.topReleased)} of ${formatCurrency(laggingMda.topAllocation)}).` : "Populate MDA release figures to surface lagging sectors for targeted advocacy."}`,
-    `3. ACTIONABLE POLICY RECOMMENDATIONS\n• Publish quarterly cash-backed budget implementation reports (BIRs) disaggregated by MDA and economic classification.\n• Expand automated IGR collection and property/consumption tax coverage to raise IGR share above 45%.\n• Ring-fence capital releases for lagging human-capital and infrastructure MDAs${laggingMda ? ` (starting with ${laggingMda.name})` : ""} before Q3 supplementary revisions.`
-  ].join("\n\n");
-};
+        {/* RIGHT SIGN-IN FORM */}
+        <div className="p-8 md:p-12 flex flex-col justify-center">
+          <div className="mb-6">
+            <span className="inline-block px-3 py-1 rounded-full bg-teal-50 text-teal-700 text-[11px] font-black uppercase tracking-wider border border-teal-200 mb-3">
+              Client Demo Sign In
+            </span>
+            <h3 className="text-2xl font-black text-slate-900">Welcome back</h3>
+            <p className="text-sm text-slate-500 mt-1">
+              Sign in with a demo profile or enter your details to personalize your reports.
+            </p>
+          </div>
 
-// --- COMPONENTS ---
+          {/* ONE-CLICK DEMO ROLES */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-6">
+            <button
+              type="button"
+              onClick={() => quickDemoLogin({ name: 'Dr. Ibrahim Musa', email: 'ibrahim.musa@state.gov.ng', role: 'Commissioner of Finance' })}
+              className="p-3 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 text-left transition-all group"
+            >
+              <p className="text-xs font-black text-slate-800 group-hover:text-teal-800">State Official Demo</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Dr. Ibrahim Musa</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => quickDemoLogin({ name: 'Chidinma Okafor', email: 'chidinma@civicwatch.ng', role: 'Civil Society Analyst' })}
+              className="p-3 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-left transition-all group"
+            >
+              <p className="text-xs font-black text-slate-800 group-hover:text-indigo-800">Civic Analyst Demo</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Chidinma Okafor</p>
+            </button>
+          </div>
+
+          <div className="relative flex items-center justify-center mb-6">
+            <div className="border-t border-slate-200 w-full"></div>
+            <span className="bg-white px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 shrink-0">or customize profile</span>
+            <div className="border-t border-slate-200 w-full"></div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">Full Name</label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Enter your name"
+                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-bold text-slate-600 block mb-1.5">Email Address</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@organization.ng"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600 block mb-1.5">Your Role</label>
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium cursor-pointer"
+                >
+                  <option value="Budget & Policy Analyst">Budget & Policy Analyst</option>
+                  <option value="State Government Official">State Government Official</option>
+                  <option value="Civil Society Advocate">Civil Society Advocate</option>
+                  <option value="Educator / Researcher">Educator / Researcher</option>
+                  <option value="Student / Citizen">Student / Citizen</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">Password (Demo Mode)</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-sm shadow-lg transition-all flex items-center justify-center gap-2 mt-2"
+            >
+              <span>Enter Workspace</span>
+              <ArrowRight size={16} className="text-teal-400" />
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- REUSABLE UI COMPONENTS ---
 
 const CurrencyInput = ({ value, onChange, readOnly, className = "" }) => {
   const [displayValue, setDisplayValue] = useState(formatCurrency(value).replace('₦', ''));
@@ -549,7 +332,7 @@ const FigureDisplay = ({ value, label, colorClass = "text-slate-900", subLabel =
         <span className="text-sm opacity-50 font-medium">₦</span>
         <span className="truncate">{formatted.replace('₦', '')}</span>
       </div>
-      {subLabel && <p className="text-[10px] font-bold text-slate-400 mt-1">{subLabel}</p>}
+      {subLabel && <p className="text-[11px] font-semibold text-slate-500 mt-1">{subLabel}</p>}
     </div>
   );
 };
@@ -577,8 +360,8 @@ const EcoClassTable = ({ allocation, released, onChange, isDataEntryMode, parent
         <td className="py-2 px-3">
           <div className="flex flex-col gap-1">
             <div className="flex justify-end">
-              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${alloc[field] > 0 ? 'text-indigo-700 bg-indigo-50 border-indigo-100' : 'text-slate-400 bg-slate-50 border-slate-200'}`} title="% of MDA Budget">
-                {share.toFixed(1)}% of MDA
+              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${alloc[field] > 0 ? 'text-indigo-700 bg-indigo-50 border-indigo-100' : 'text-slate-400 bg-slate-50 border-slate-200'}`}>
+                {share.toFixed(1)}% of Ministry
               </span>
             </div>
             <CurrencyInput value={alloc[field]} onChange={(v) => onChange('allocation', field, v)} readOnly={!isDataEntryMode} className="!py-1.5 text-sm" />
@@ -598,28 +381,28 @@ const EcoClassTable = ({ allocation, released, onChange, isDataEntryMode, parent
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
       <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center gap-2">
         <Layers size={14} className="text-slate-500" />
-        <h6 className="text-[11px] font-black text-slate-600 uppercase tracking-widest">Aggregate Expenditure by Economic Classification</h6>
+        <h6 className="text-[11px] font-black text-slate-600 uppercase tracking-widest">Spending Breakdown (Salaries, Running Costs & Projects)</h6>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm whitespace-nowrap">
           <thead className="bg-slate-50/50 text-slate-500 text-xs uppercase">
             <tr>
-              <th className="py-3 px-4 w-1/3">Classification</th>
+              <th className="py-3 px-4 w-1/3">Category</th>
               <th className="py-3 px-3">Approved Budget</th>
-              <th className="py-3 px-3">Actual Released</th>
-              <th className="py-3 px-4 text-right">Perf.</th>
+              <th className="py-3 px-3">Money Released</th>
+              <th className="py-3 px-4 text-right">Released %</th>
             </tr>
           </thead>
           <tbody>
-            {row('Personnel (Salaries, Allowances, Social Cont.)', 'personnel')}
-            {row('Overhead', 'overhead')}
-            {row('Other Recurrent', 'otherRecurrent')}
+            {row('Staff Salaries & Allowances', 'personnel')}
+            {row('Day-to-Day Office Running (Overhead)', 'overhead')}
+            {row('Other Regular Costs', 'otherRecurrent')}
 
             <tr className="bg-amber-50/40 border-y border-amber-100">
-              <td className="py-3 px-4 text-amber-800 font-black text-xs uppercase tracking-wider">Total Recurrent Expend.</td>
+              <td className="py-3 px-4 text-amber-800 font-black text-xs uppercase tracking-wider">Total Running Costs</td>
               <td className="py-3 px-3 font-bold text-amber-800">
                 <div className="flex flex-col gap-1 text-right">
-                  <span className="text-[9px] font-bold text-amber-600/80">{parentAllocation > 0 ? ((sumRecurrent(alloc) / parentAllocation) * 100).toFixed(1) : '0.0'}% of MDA</span>
+                  <span className="text-[9px] font-bold text-amber-600/80">{parentAllocation > 0 ? ((sumRecurrent(alloc) / parentAllocation) * 100).toFixed(1) : '0.0'}% of Ministry</span>
                   {formatCurrency(sumRecurrent(alloc))}
                 </div>
               </td>
@@ -633,13 +416,13 @@ const EcoClassTable = ({ allocation, released, onChange, isDataEntryMode, parent
               </td>
             </tr>
 
-            {row('CAPITAL Expenditure', 'capital')}
+            {row('Building & Capital Projects', 'capital')}
 
             <tr className="bg-slate-800 text-white border-none">
-              <td className="py-3 px-4 font-black text-xs uppercase tracking-wider">Sub-Total Expenditure</td>
+              <td className="py-3 px-4 font-black text-xs uppercase tracking-wider">Sub-Total Spending</td>
               <td className="py-3 px-3 font-bold text-right">
                 <div className="flex flex-col gap-0.5 items-end">
-                  <span className="text-[9px] font-bold text-teal-300">{parentAllocation > 0 ? ((sumEco(alloc) / parentAllocation) * 100).toFixed(1) : '0.0'}% of MDA</span>
+                  <span className="text-[9px] font-bold text-teal-300">{parentAllocation > 0 ? ((sumEco(alloc) / parentAllocation) * 100).toFixed(1) : '0.0'}% of Ministry</span>
                   {formatCurrency(sumEco(alloc))}
                 </div>
               </td>
@@ -683,8 +466,8 @@ const DynamicClassificationTable = ({ title, items, listKey, mdaId, parentAlloca
               <tr>
                 <th className="py-3 px-4 w-1/3">Description</th>
                 <th className="py-3 px-3">Approved Budget</th>
-                <th className="py-3 px-3">Actual Released</th>
-                <th className="py-3 px-4 text-right">Perf.</th>
+                <th className="py-3 px-3">Money Released</th>
+                <th className="py-3 px-4 text-right">Released %</th>
                 {isDataEntryMode && <th className="py-3 px-3 w-10"></th>}
               </tr>
             </thead>
@@ -711,8 +494,8 @@ const DynamicClassificationTable = ({ title, items, listKey, mdaId, parentAlloca
                     <td className="py-2 px-3">
                       <div className="flex flex-col gap-1">
                         <div className="flex justify-end">
-                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${item.allocation > 0 ? 'text-indigo-700 bg-indigo-50 border-indigo-100' : 'text-slate-400 bg-slate-50 border-slate-200'}`} title="% of MDA Budget">
-                            {share.toFixed(1)}% of MDA
+                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${item.allocation > 0 ? 'text-indigo-700 bg-indigo-50 border-indigo-100' : 'text-slate-400 bg-slate-50 border-slate-200'}`}>
+                            {share.toFixed(1)}% of Ministry
                           </span>
                         </div>
                         <CurrencyInput value={item.allocation} onChange={(v) => onUpdate(mdaId, listKey, item.id, 'allocation', v)} readOnly={!isDataEntryMode} className="!py-1.5 text-sm" />
@@ -745,6 +528,15 @@ const DynamicClassificationTable = ({ title, items, listKey, mdaId, parentAlloca
 // --- MAIN APPLICATION ---
 
 export default function BudgetAnalyzerApp() {
+  const [user, setUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem(USER_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
   const [activeState, setActiveState] = useState('');
   const [activeYear, setActiveYear] = useState('');
   const [currentTab, setCurrentTab] = useState('state_summary');
@@ -768,7 +560,8 @@ export default function BudgetAnalyzerApp() {
 
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [aiMode, setAiMode] = useState('explanation');
-  const [aiResponse, setAiResponse] = useState('');
+  const [objectiveStory, setObjectiveStory] = useState('');
+  const [advocacyStory, setAdvocacyStory] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [userApiKey, setUserApiKey] = useState(() => {
     try {
@@ -785,10 +578,9 @@ export default function BudgetAnalyzerApp() {
   const [statusToast, setStatusToast] = useState('');
 
   const fileInputRef = useRef(null);
-
   const effectiveApiKey = userApiKey || ENV_GEMINI_KEY;
 
-  // Hydrate saved workspace from localStorage on initial load
+  // Hydrate saved workspace
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -809,7 +601,7 @@ export default function BudgetAnalyzerApp() {
     }
   }, []);
 
-  // Persist workspace to localStorage
+  // Persist workspace
   useEffect(() => {
     if (!activeState && !activeYear) return;
     try {
@@ -828,9 +620,27 @@ export default function BudgetAnalyzerApp() {
         })
       );
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
   }, [activeState, activeYear, budgetData, mdas, manualStateBudget, trendStartYear, trendEndYear, trendData, analyticsCharts]);
+
+  const handleSignIn = (profile) => {
+    setUser(profile);
+    try {
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(profile));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSignOut = () => {
+    setUser(null);
+    try {
+      localStorage.removeItem(USER_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  };
 
   const notify = (msg) => {
     setStatusToast(msg);
@@ -849,8 +659,9 @@ export default function BudgetAnalyzerApp() {
     setTrendData(JSON.parse(JSON.stringify(sample.trendData)));
     setMdas(JSON.parse(JSON.stringify(sample.mdas)));
     setAnalyticsCharts(JSON.parse(JSON.stringify(sample.analyticsCharts)));
-    setAiResponse('');
-    notify(`Loaded ${sample.activeState} State FY ${sample.activeYear} sample dataset`);
+    setObjectiveStory('');
+    setAdvocacyStory('');
+    notify(`Loaded ${sample.activeState} State (${sample.activeYear}) demo data`);
   };
 
   const resetWorkspace = () => {
@@ -863,13 +674,125 @@ export default function BudgetAnalyzerApp() {
     setManualStateBudget(0);
     setTrendData({});
     setAnalyticsCharts([]);
-    setAiResponse('');
+    setObjectiveStory('');
+    setAdvocacyStory('');
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
       // ignore
     }
-    notify("Workspace reset to blank template");
+    notify("Workspace cleared to a blank template");
+  };
+
+  const totals = useMemo(() => ({
+    draft: calculateBudgetTotals(budgetData.draft),
+    proposed: calculateBudgetTotals(budgetData.proposed),
+    approved: calculateBudgetTotals(budgetData.approved)
+  }), [budgetData]);
+
+  // Plain-English Fiscal Health Checks
+  const fiscalDiagnostics = useMemo(() => {
+    const app = budgetData.approved;
+    const appTot = totals.approved;
+    const draftTot = totals.draft;
+
+    const igrShare = appTot.recurrentRevenue > 0 ? (app.igr / appTot.recurrentRevenue) * 100 : 0;
+    const debtShare = appTot.recurrentRevenue > 0 ? (app.debtService / appTot.recurrentRevenue) * 100 : 0;
+    const capexRatio = appTot.totalExpenditure > 0 ? (app.capitalExpenditure / appTot.totalExpenditure) * 100 : 0;
+    const draftToApprovedDrift = draftTot.totalExpenditure > 0
+      ? ((appTot.totalExpenditure - draftTot.totalExpenditure) / draftTot.totalExpenditure) * 100
+      : 0;
+
+    const alerts = [];
+    if (appTot.totalRevenue > 0 && appTot.closingBalance < 0) {
+      alerts.push({
+        level: 'danger',
+        title: 'Spending Is Higher Than Income',
+        detail: `Planned spending is ${formatShortCurrency(Math.abs(appTot.closingBalance))} above expected income.`
+      });
+    }
+    if (appTot.recurrentRevenue > 0 && igrShare < 30) {
+      alerts.push({
+        level: 'warning',
+        title: 'Heavy Reliance on Federal Share',
+        detail: `Only ${igrShare.toFixed(0)}% of regular income is raised inside the state (healthy goal is 35% or more).`
+      });
+    }
+    if (appTot.recurrentRevenue > 0 && debtShare > 25) {
+      alerts.push({
+        level: 'danger',
+        title: 'High Loan Repayment Cost',
+        detail: `Loan repayments take ${debtShare.toFixed(0)}% of regular income, leaving less for public services.`
+      });
+    }
+    if (appTot.totalExpenditure > 0 && capexRatio < 35) {
+      alerts.push({
+        level: 'warning',
+        title: 'Low Share for Building Projects',
+        detail: `Only ${capexRatio.toFixed(0)}% of spending goes to roads, schools, and clinics (goal is 40% or more).`
+      });
+    }
+    const laggingMdas = mdas.filter(m => m.topAllocation > 0 && (m.topReleased / m.topAllocation) * 100 < 55);
+    if (laggingMdas.length > 0) {
+      alerts.push({
+        level: 'warning',
+        title: `${laggingMdas.length} ${laggingMdas.length > 1 ? 'Ministries Falling Behind' : 'Ministry Falling Behind'}`,
+        detail: `${laggingMdas.map(m => m.name || `Ministry ${m.code}`).slice(0, 2).join(', ')} received under 55% of promised funds.`
+      });
+    }
+    if (alerts.length === 0 && appTot.totalExpenditure > 0) {
+      alerts.push({
+        level: 'healthy',
+        title: 'Budget Plan Looks Well Balanced',
+        detail: `${capexRatio.toFixed(0)}% goes to building projects and ${igrShare.toFixed(0)}% of regular income is raised locally.`
+      });
+    }
+
+    return { igrShare, debtShare, capexRatio, draftToApprovedDrift, alerts };
+  }, [budgetData, totals, mdas]);
+
+  const displayedTrendYears = useMemo(() => {
+    if (!trendStartYear || !trendEndYear) return [];
+    return FISCAL_YEARS.filter(y => y >= parseInt(trendStartYear, 10) && y <= parseInt(trendEndYear, 10));
+  }, [trendStartYear, trendEndYear]);
+
+  const downloadFullReport = () => {
+    const objText = objectiveStory || generateHumanObjectiveReport({
+      state: activeState,
+      year: activeYear,
+      totals,
+      budget: budgetData,
+      mdas
+    });
+    const advText = advocacyStory || generateHumanAdvocacyBrief({
+      state: activeState,
+      year: activeYear,
+      totals,
+      budget: budgetData,
+      mdas
+    });
+
+    const html = buildDownloadableHtmlReport({
+      state: activeState,
+      year: activeYear,
+      user,
+      budgetData,
+      totals,
+      mdas,
+      displayedTrendYears,
+      trendData,
+      objectiveText: objText,
+      advocacyText: advText
+    });
+
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `NaijaBudget-Report-${(activeState || 'State').replace(/\s+/g, '-')}-${activeYear || 'Year'}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify("Downloaded complete report with charts, objective summary, and advocacy brief");
   };
 
   const exportJSON = () => {
@@ -893,27 +816,27 @@ export default function BudgetAnalyzerApp() {
     a.download = `naijabudget-${(activeState || "state").toLowerCase()}-${activeYear || "fy"}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    notify("Exported full workspace JSON");
+    notify("Saved workspace backup (JSON)");
   };
 
   const exportCSV = () => {
     const rows = [
-      ["Section", "Item", "Draft / Approved", "Proposed / Released", "Approved / Execution %"],
-      ["State Summary", "Opening Balance", budgetData.draft.openingBalance, budgetData.proposed.openingBalance, budgetData.approved.openingBalance],
-      ["State Summary", "Govt Share of FAAC", budgetData.draft.faac, budgetData.proposed.faac, budgetData.approved.faac],
-      ["State Summary", "Independent Revenue (IGR)", budgetData.draft.igr, budgetData.proposed.igr, budgetData.approved.igr],
-      ["State Summary", "Personnel Cost", budgetData.draft.personnel, budgetData.proposed.personnel, budgetData.approved.personnel],
-      ["State Summary", "Other Non-Debt Recurrent", budgetData.draft.otherNonDebt, budgetData.proposed.otherNonDebt, budgetData.approved.otherNonDebt],
-      ["State Summary", "Debt Service", budgetData.draft.debtService, budgetData.proposed.debtService, budgetData.approved.debtService],
+      ["Section", "Item", "Draft / Approved", "Proposed / Released", "Approved / Released %"],
+      ["State Summary", "Money Carried Over", budgetData.draft.openingBalance, budgetData.proposed.openingBalance, budgetData.approved.openingBalance],
+      ["State Summary", "Federal Share (FAAC)", budgetData.draft.faac, budgetData.proposed.faac, budgetData.approved.faac],
+      ["State Summary", "State Taxes & Fees (IGR)", budgetData.draft.igr, budgetData.proposed.igr, budgetData.approved.igr],
+      ["State Summary", "Staff Salaries", budgetData.draft.personnel, budgetData.proposed.personnel, budgetData.approved.personnel],
+      ["State Summary", "Day-to-Day Running Costs", budgetData.draft.otherNonDebt, budgetData.proposed.otherNonDebt, budgetData.approved.otherNonDebt],
+      ["State Summary", "Loan Repayments", budgetData.draft.debtService, budgetData.proposed.debtService, budgetData.approved.debtService],
       ["State Summary", "Aid and Grants", budgetData.draft.aidsAndGrants, budgetData.proposed.aidsAndGrants, budgetData.approved.aidsAndGrants],
-      ["State Summary", "CDF Receipts", budgetData.draft.cdfReceipts, budgetData.proposed.cdfReceipts, budgetData.approved.cdfReceipts],
-      ["State Summary", "Capital Expenditure", budgetData.draft.capitalExpenditure, budgetData.proposed.capitalExpenditure, budgetData.approved.capitalExpenditure],
-      ["State Summary", "Total Revenue", totals.draft.totalRevenue, totals.proposed.totalRevenue, totals.approved.totalRevenue],
-      ["State Summary", "Total Expenditure", totals.draft.totalExpenditure, totals.proposed.totalExpenditure, totals.approved.totalExpenditure],
-      ["State Summary", "Closing Balance", totals.draft.closingBalance, totals.proposed.closingBalance, totals.approved.closingBalance],
+      ["State Summary", "Capital Fund Receipts", budgetData.draft.cdfReceipts, budgetData.proposed.cdfReceipts, budgetData.approved.cdfReceipts],
+      ["State Summary", "Building Projects (Capital)", budgetData.draft.capitalExpenditure, budgetData.proposed.capitalExpenditure, budgetData.approved.capitalExpenditure],
+      ["State Summary", "Total Expected Income", totals.draft.totalRevenue, totals.proposed.totalRevenue, totals.approved.totalRevenue],
+      ["State Summary", "Total Planned Spending", totals.draft.totalExpenditure, totals.proposed.totalExpenditure, totals.approved.totalExpenditure],
+      ["State Summary", "Money Left Over / Gap", totals.draft.closingBalance, totals.proposed.closingBalance, totals.approved.closingBalance],
       ...mdas.map(m => [
-        "MDA",
-        m.name || `MDA ${m.code}`,
+        "Ministry",
+        m.name || `Ministry ${m.code}`,
         m.topAllocation,
         m.topReleased,
         m.topAllocation > 0 ? ((m.topReleased / m.topAllocation) * 100).toFixed(1) + "%" : "0%"
@@ -927,7 +850,7 @@ export default function BudgetAnalyzerApp() {
     a.download = `naijabudget-${(activeState || "state").toLowerCase()}-${activeYear || "fy"}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    notify("Exported State & MDA CSV report");
+    notify("Exported spreadsheet (CSV)");
   };
 
   const handleImportJSON = (e) => {
@@ -946,86 +869,14 @@ export default function BudgetAnalyzerApp() {
         if (parsed.trendEndYear) setTrendEndYear(parsed.trendEndYear);
         if (parsed.trendData) setTrendData(parsed.trendData);
         if (parsed.analyticsCharts) setAnalyticsCharts(parsed.analyticsCharts);
-        notify("Imported workspace data successfully");
+        notify("Imported saved workspace data");
       } catch {
-        notify("Invalid JSON file format");
+        notify("Could not read that JSON file");
       }
     };
     reader.readAsText(file);
     e.target.value = "";
   };
-
-  const totals = useMemo(() => ({
-    draft: calculateBudgetTotals(budgetData.draft),
-    proposed: calculateBudgetTotals(budgetData.proposed),
-    approved: calculateBudgetTotals(budgetData.approved)
-  }), [budgetData]);
-
-  // Derived Fiscal KPIs & Anomaly Alerts (Financial KPI + Anomaly Analysis Skills)
-  const fiscalDiagnostics = useMemo(() => {
-    const app = budgetData.approved;
-    const appTot = totals.approved;
-    const draftTot = totals.draft;
-
-    const igrDependency = appTot.recurrentRevenue > 0 ? (app.igr / appTot.recurrentRevenue) * 100 : 0;
-    const debtServiceRatio = appTot.recurrentRevenue > 0 ? (app.debtService / appTot.recurrentRevenue) * 100 : 0;
-    const capexRatio = appTot.totalExpenditure > 0 ? (app.capitalExpenditure / appTot.totalExpenditure) * 100 : 0;
-    const draftToApprovedDrift = draftTot.totalExpenditure > 0
-      ? ((appTot.totalExpenditure - draftTot.totalExpenditure) / draftTot.totalExpenditure) * 100
-      : 0;
-
-    const alerts = [];
-    if (appTot.totalRevenue > 0 && appTot.closingBalance < 0) {
-      alerts.push({
-        level: 'danger',
-        title: 'Fiscal Deficit Detected',
-        detail: `Approved expenditure exceeds revenue by ${formatShortCurrency(Math.abs(appTot.closingBalance))}.`
-      });
-    }
-    if (appTot.recurrentRevenue > 0 && igrDependency < 30) {
-      alerts.push({
-        level: 'warning',
-        title: 'High FAAC Dependency',
-        detail: `IGR accounts for only ${igrDependency.toFixed(1)}% of recurrent revenue (target ≥ 35%).`
-      });
-    }
-    if (appTot.recurrentRevenue > 0 && debtServiceRatio > 25) {
-      alerts.push({
-        level: 'danger',
-        title: 'Elevated Debt Service Burden',
-        detail: `Debt service absorbs ${debtServiceRatio.toFixed(1)}% of recurrent revenue (threshold 25%).`
-      });
-    }
-    if (appTot.totalExpenditure > 0 && capexRatio < 35) {
-      alerts.push({
-        level: 'warning',
-        title: 'Low Capital Investment Share',
-        detail: `CAPEX is ${capexRatio.toFixed(1)}% of total spending (developmental benchmark ≥ 40%).`
-      });
-    }
-    const laggingMdas = mdas.filter(m => m.topAllocation > 0 && (m.topReleased / m.topAllocation) * 100 < 55);
-    if (laggingMdas.length > 0) {
-      alerts.push({
-        level: 'warning',
-        title: `${laggingMdas.length} Lagging MDA${laggingMdas.length > 1 ? 's' : ''}`,
-        detail: `${laggingMdas.map(m => m.name || `MDA ${m.code}`).slice(0, 2).join(', ')} below 55% release execution.`
-      });
-    }
-    if (alerts.length === 0 && appTot.totalExpenditure > 0) {
-      alerts.push({
-        level: 'healthy',
-        title: 'Fiscal Indicators Within Guardrails',
-        detail: `Balanced outlook with ${capexRatio.toFixed(1)}% CAPEX share and ${igrDependency.toFixed(1)}% IGR contribution.`
-      });
-    }
-
-    return { igrDependency, debtServiceRatio, capexRatio, draftToApprovedDrift, alerts };
-  }, [budgetData, totals, mdas]);
-
-  const displayedTrendYears = useMemo(() => {
-    if (!trendStartYear || !trendEndYear) return [];
-    return FISCAL_YEARS.filter(y => y >= parseInt(trendStartYear, 10) && y <= parseInt(trendEndYear, 10));
-  }, [trendStartYear, trendEndYear]);
 
   const handleBudgetChange = (stage, field, value) => {
     setBudgetData(prev => ({
@@ -1090,10 +941,7 @@ export default function BudgetAnalyzerApp() {
     setMdas(mdas.map(mda => {
       if (mda.id === mdaId) {
         const currentStage = typeof mda[stage] === 'number' ? { ...INITIAL_ECO_CLASS } : (mda[stage] || INITIAL_ECO_CLASS);
-        return {
-          ...mda,
-          [stage]: { ...currentStage, [field]: value }
-        };
+        return { ...mda, [stage]: { ...currentStage, [field]: value } };
       }
       return mda;
     }));
@@ -1102,10 +950,7 @@ export default function BudgetAnalyzerApp() {
   const updateProgramme = (mdaId, progId, field, value) => {
     setMdas(mdas.map(mda => {
       if (mda.id === mdaId) {
-        return {
-          ...mda,
-          programmes: mda.programmes.map(p => p.id === progId ? { ...p, [field]: value } : p)
-        };
+        return { ...mda, programmes: mda.programmes.map(p => p.id === progId ? { ...p, [field]: value } : p) };
       }
       return mda;
     }));
@@ -1119,10 +964,7 @@ export default function BudgetAnalyzerApp() {
           programmes: mda.programmes.map(p => {
             if (p.id === progId) {
               const currentStage = typeof p[stage] === 'number' ? { ...INITIAL_ECO_CLASS } : (p[stage] || INITIAL_ECO_CLASS);
-              return {
-                ...p,
-                [stage]: { ...currentStage, [field]: value }
-              };
+              return { ...p, [stage]: { ...currentStage, [field]: value } };
             }
             return p;
           })
@@ -1168,23 +1010,19 @@ export default function BudgetAnalyzerApp() {
     }
   };
 
-  const invokeGeminiAI = async () => {
+  const invokeStoryteller = async () => {
     setAiLoading(true);
-    setAiResponse('');
 
-    // Deterministic offline engine when no Gemini key is provided
+    const runLocal = () => {
+      const obj = generateHumanObjectiveReport({ state: activeState, year: activeYear, totals, budget: budgetData, mdas });
+      const adv = generateHumanAdvocacyBrief({ state: activeState, year: activeYear, totals, budget: budgetData, mdas });
+      setObjectiveStory(obj);
+      setAdvocacyStory(adv);
+    };
+
     if (!effectiveApiKey) {
-      await new Promise(resolve => setTimeout(resolve, 450));
-      setAiResponse(
-        generateDeterministicAnalysis({
-          state: activeState,
-          year: activeYear,
-          totals,
-          budget: budgetData,
-          mdas,
-          mode: aiMode
-        })
-      );
+      await new Promise(resolve => setTimeout(resolve, 350));
+      runLocal();
       setAiLoading(false);
       return;
     }
@@ -1192,64 +1030,41 @@ export default function BudgetAnalyzerApp() {
     const contextData = {
       state: activeState,
       year: activeYear,
-      totals: totals.approved,
-      kpis: {
-        igrDependencyPct: Number(fiscalDiagnostics.igrDependency.toFixed(1)),
-        debtServiceRatioPct: Number(fiscalDiagnostics.debtServiceRatio.toFixed(1)),
-        capexSharePct: Number(fiscalDiagnostics.capexRatio.toFixed(1))
-      },
-      topMdas: mdas.map(m => ({
+      income: totals.approved.totalRevenue,
+      spending: totals.approved.totalExpenditure,
+      balance: totals.approved.closingBalance,
+      localTaxesPct: Math.round(fiscalDiagnostics.igrShare),
+      loanRepaymentPct: Math.round(fiscalDiagnostics.debtShare),
+      buildingProjectsPct: Math.round(fiscalDiagnostics.capexRatio),
+      ministries: mdas.map(m => ({
         name: m.name,
-        allocation: m.topAllocation,
+        approved: m.topAllocation,
         released: m.topReleased,
-        performancePct: m.topAllocation > 0 ? Number(((m.topReleased / m.topAllocation) * 100).toFixed(1)) : 0
+        releasedPct: m.topAllocation > 0 ? Math.round((m.topReleased / m.topAllocation) * 100) : 0
       }))
     };
 
-    const systemPrompt = `You are a Senior Fiscal Policy Analyst for Nigeria. Analyze this budget data: ${JSON.stringify(contextData)}.`;
+    const systemPrompt = `You are a friendly Nigerian public budget educator. Write in warm, 100% human, everyday English that a teacher, a doctor, and secondary or university students can easily read and understand. STRICT RULES: Never use em dashes (—) or double hyphens (--). Never use technical financial jargon like fiscal envelope, recurrent expenditure absorption, or macroeconomic. Explain numbers simply in Naira. Data: ${JSON.stringify(contextData)}.`;
     const userPrompt = aiMode === 'explanation'
-      ? "Provide an objective, clear, 3-paragraph explanation of this budget. Focus on revenue vs expenditure, deficit/surplus, IGR vs FAAC resilience, and capital vs recurrent ratios."
-      : "Draft a strong 3-paragraph advocacy brief highlighting areas where performance is lagging or allocations are skewed. Recommend actionable policy steps.";
+      ? "Write 3 short, clear paragraphs explaining where the state's money comes from, what it plans to pay for (building projects vs daily running costs), and how ministries are doing with releasing promised funds."
+      : "Write a 3-paragraph citizen advocacy brief in simple, everyday language highlighting what people should watch closely, which public services or ministries are falling behind, and 3 practical steps forward.";
 
     try {
-      const payload = {
-        contents: [{ parts: [{ text: userPrompt }] }],
-        systemInstruction: { parts: [{ text: systemPrompt }] }
-      };
-
-      let attempt = 0;
-      let success = false;
-      let data;
-      const delays = [1000, 2000, 4000];
-
-      while (attempt < 3 && !success) {
-        try {
-          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${effectiveApiKey}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-          data = await response.json();
-          success = true;
-        } catch (err) {
-          attempt++;
-          if (attempt >= 3) throw err;
-          await new Promise(resolve => setTimeout(resolve, delays[attempt - 1]));
-        }
-      }
-
-      setAiResponse(data.candidates?.[0]?.content?.parts?.[0]?.text || "No analysis generated.");
-    } catch {
-      const fallback = generateDeterministicAnalysis({
-        state: activeState,
-        year: activeYear,
-        totals,
-        budget: budgetData,
-        mdas,
-        mode: aiMode
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${effectiveApiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: userPrompt }] }],
+          systemInstruction: { parts: [{ text: systemPrompt }] }
+        })
       });
-      setAiResponse(`[Offline Diagnostics Fallback — Gemini API unreachable]\n\n${fallback}`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const cleaned = sanitizeHumanText(data.candidates?.[0]?.content?.parts?.[0]?.text || "");
+      if (aiMode === 'explanation') setObjectiveStory(cleaned);
+      else setAdvocacyStory(cleaned);
+    } catch {
+      runLocal();
     } finally {
       setAiLoading(false);
     }
@@ -1264,9 +1079,28 @@ export default function BudgetAnalyzerApp() {
     setAnalyticsCharts(analyticsCharts.filter(c => c.id !== id));
   };
 
+  const toggleChartLegend = (id) => {
+    setAnalyticsCharts(analyticsCharts.map(c =>
+      c.id === id ? { ...c, showLegend: !c.showLegend } : c
+    ));
+  };
+
+  // Show Sign-In Screen first if not signed in
+  if (!user) {
+    return <SignInScreen onSignIn={handleSignIn} />;
+  }
+
   const isWorkspaceReady = activeState !== '' && activeYear !== '';
+  const activeStoryText = aiMode === 'explanation' ? objectiveStory : advocacyStory;
+  const initials = (user.name || 'DU')
+    .split(' ')
+    .map(w => w[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
 
   const TrendAnalysisBlock = ({ title, subtitle }) => {
+    const [showTrendLegend, setShowTrendLegend] = useState(true);
     const chartSeries = displayedTrendYears.map(year => {
       const approved = trendData[year]?.approved || 0;
       const performance = trendData[year]?.performance || 0;
@@ -1281,40 +1115,49 @@ export default function BudgetAnalyzerApp() {
             <h3 className="font-bold text-lg text-slate-800">{title}</h3>
             <p className="text-sm text-slate-500">{subtitle}</p>
           </div>
-          <div className="flex items-center gap-3 bg-slate-50 p-2 rounded-xl border border-slate-100">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-widest pl-2">Range:</span>
-            <select
-              value={trendStartYear}
-              onChange={(e) => {
-                const val = parseInt(e.target.value, 10);
-                setTrendStartYear(val);
-                if (trendEndYear && val > trendEndYear) setTrendEndYear(val);
-              }}
-              className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-sm font-bold text-slate-700 outline-none cursor-pointer"
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setShowTrendLegend(!showTrendLegend)}
+              className="text-xs font-bold px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 hover:bg-slate-100 flex items-center gap-1.5"
             >
-              <option value="" disabled>Start Year</option>
-              {FISCAL_YEARS.map(y => <option key={`start-${y}`} value={y}>{y}</option>)}
-            </select>
-            <span className="text-slate-300 font-bold">-</span>
-            <select
-              value={trendEndYear}
-              onChange={(e) => {
-                const val = parseInt(e.target.value, 10);
-                setTrendEndYear(val);
-                if (trendStartYear && val < trendStartYear) setTrendStartYear(val);
-              }}
-              className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-sm font-bold text-slate-700 outline-none cursor-pointer"
-            >
-              <option value="" disabled>End Year</option>
-              {FISCAL_YEARS.map(y => <option key={`end-${y}`} value={y}>{y}</option>)}
-            </select>
+              {showTrendLegend ? <Eye size={13} /> : <EyeOff size={13} />}
+              Legend {showTrendLegend ? 'On' : 'Off'}
+            </button>
+            <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider pl-2">Years:</span>
+              <select
+                value={trendStartYear}
+                onChange={(e) => {
+                  const val = parseInt(e.target.value, 10);
+                  setTrendStartYear(val);
+                  if (trendEndYear && val > trendEndYear) setTrendEndYear(val);
+                }}
+                className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-sm font-bold text-slate-700 outline-none cursor-pointer"
+              >
+                <option value="" disabled>Start</option>
+                {FISCAL_YEARS.map(y => <option key={`start-${y}`} value={y}>{y}</option>)}
+              </select>
+              <span className="text-slate-400 font-bold">to</span>
+              <select
+                value={trendEndYear}
+                onChange={(e) => {
+                  const val = parseInt(e.target.value, 10);
+                  setTrendEndYear(val);
+                  if (trendStartYear && val < trendStartYear) setTrendStartYear(val);
+                }}
+                className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-sm font-bold text-slate-700 outline-none cursor-pointer"
+              >
+                <option value="" disabled>End</option>
+                {FISCAL_YEARS.map(y => <option key={`end-${y}`} value={y}>{y}</option>)}
+              </select>
+            </div>
           </div>
         </div>
 
         <div className="h-80 w-full mt-2">
           {chartSeries.length === 0 ? (
             <div className="h-full flex items-center justify-center text-slate-400 font-medium text-center px-4 border-2 border-dashed border-slate-100 rounded-2xl">
-              Please select a start and end year range above to visualize fiscal trends.
+              Pick a start and end year above to compare budgets across years.
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
@@ -1325,14 +1168,14 @@ export default function BudgetAnalyzerApp() {
                 <YAxis yAxisId="right" orientation="right" domain={[0, 120]} tickFormatter={(v) => `${v}%`} tick={{ fill: '#4f46e5', fontSize: 11, fontWeight: 600 }} axisLine={false} tickLine={false} width={44} />
                 <Tooltip
                   formatter={(value, name) =>
-                    name === 'Execution Rate' ? [`${value}%`, name] : [formatCurrency(value), name]
+                    name === 'Spending Rate' ? [`${value}%`, name] : [formatCurrency(value), name]
                   }
                   contentStyle={{ borderRadius: '14px', border: '1px solid #e2e8f0', boxShadow: '0 10px 25px -5px rgba(15,23,42,0.1)' }}
                 />
-                <Legend wrapperStyle={{ fontSize: '12px', fontWeight: 700, paddingTop: '8px' }} />
+                {showTrendLegend && <Legend wrapperStyle={{ fontSize: '12px', fontWeight: 700, paddingTop: '8px' }} />}
                 <Bar yAxisId="left" dataKey="approved" name="Approved Budget" fill="#0d9488" radius={[8, 8, 0, 0]} maxBarSize={42} />
-                <Bar yAxisId="left" dataKey="performance" name="Full Year Performance" fill="#0f172a" radius={[8, 8, 0, 0]} maxBarSize={42} />
-                <Line yAxisId="right" type="monotone" dataKey="execRate" name="Execution Rate" stroke="#4f46e5" strokeWidth={3} dot={{ r: 4, fill: '#4f46e5' }} />
+                <Bar yAxisId="left" dataKey="performance" name="Actual Spending" fill="#0f172a" radius={[8, 8, 0, 0]} maxBarSize={42} />
+                <Line yAxisId="right" type="monotone" dataKey="execRate" name="Spending Rate" stroke="#4f46e5" strokeWidth={3} dot={{ r: 4, fill: '#4f46e5' }} />
               </ComposedChart>
             </ResponsiveContainer>
           )}
@@ -1340,15 +1183,15 @@ export default function BudgetAnalyzerApp() {
 
         {isDataEntryMode && displayedTrendYears.length > 0 && (
           <div className="mt-8 border-t border-slate-100 pt-6">
-            <h4 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2"><TrendingUp size={16} /> Enter Historical Data for Analysis</h4>
+            <h4 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2"><TrendingUp size={16} /> Edit Past Years Data</h4>
             <div className="overflow-x-auto border border-slate-100 rounded-2xl">
               <table className="w-full text-left text-sm border-collapse min-w-[600px]">
                 <thead>
                   <tr className="bg-slate-50">
                     <th className="px-4 py-3 text-slate-500 font-bold uppercase border-b border-slate-200 w-24">Year</th>
                     <th className="px-4 py-3 text-teal-700 font-bold uppercase border-b border-slate-200">Approved Budget</th>
-                    <th className="px-4 py-3 text-slate-800 font-bold uppercase border-b border-slate-200">Full Year Performance</th>
-                    <th className="px-4 py-3 text-indigo-700 font-bold uppercase border-b border-slate-200 text-right w-28">Exec. %</th>
+                    <th className="px-4 py-3 text-slate-800 font-bold uppercase border-b border-slate-200">Actual Spending</th>
+                    <th className="px-4 py-3 text-indigo-700 font-bold uppercase border-b border-slate-200 text-right w-28">Spent %</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1392,43 +1235,43 @@ export default function BudgetAnalyzerApp() {
       <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
 
       {/* GLOBAL TOP NAVIGATION */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm print:hidden">
-        <div className="max-w-7xl mx-auto px-4 md:px-6 min-h-[80px] py-3 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="bg-slate-900 text-white p-2.5 rounded-xl">
-              <TrendingUp size={24} className="text-teal-400" />
+      <header className="bg-white/95 backdrop-blur border-b border-slate-200 sticky top-0 z-40 shadow-sm print:hidden">
+        <div className="max-w-7xl mx-auto px-4 md:px-6 min-h-[76px] py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="bg-slate-900 text-white p-2.5 rounded-xl shadow-sm">
+              <TrendingUp size={22} className="text-teal-400" />
             </div>
             <div>
-              <h1 className="font-black text-2xl tracking-tight text-slate-900 leading-none">NaijaBudget</h1>
-              <p className="text-xs font-bold text-slate-400 tracking-wider uppercase mt-1">Enterprise Fiscal Suite</p>
+              <h1 className="font-black text-xl tracking-tight text-slate-900 leading-none">NaijaBudget Pro</h1>
+              <p className="text-[10px] font-bold text-slate-400 tracking-wider uppercase mt-1">State Budget Clarity Suite</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-2xl border border-slate-200">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2 bg-slate-50 p-1 rounded-2xl border border-slate-200">
               <div className="relative flex items-center bg-white rounded-xl shadow-sm px-3 py-1.5 border border-slate-100">
-                <MapPin size={18} className="text-slate-400 mr-2" />
+                <MapPin size={16} className="text-teal-600 mr-2" />
                 <select
                   value={activeState}
                   onChange={(e) => setActiveState(e.target.value)}
                   className="bg-transparent font-bold text-slate-700 outline-none appearance-none pr-6 cursor-pointer text-sm"
                 >
-                  <option value="" disabled>Select State</option>
+                  <option value="" disabled>Choose State</option>
                   {STATES.map(s => <option key={s} value={s}>{s} State</option>)}
                 </select>
-                <ChevronDown size={14} className="absolute right-3 text-slate-400 pointer-events-none" />
+                <ChevronDown size={14} className="absolute right-2.5 text-slate-400 pointer-events-none" />
               </div>
               <div className="relative flex items-center bg-white rounded-xl shadow-sm px-3 py-1.5 border border-slate-100">
-                <Calendar size={18} className="text-slate-400 mr-2" />
+                <Calendar size={16} className="text-indigo-600 mr-2" />
                 <select
                   value={activeYear}
                   onChange={(e) => setActiveYear(e.target.value)}
                   className="bg-transparent font-bold text-slate-700 outline-none appearance-none pr-6 cursor-pointer text-sm"
                 >
-                  <option value="" disabled>Select Year</option>
+                  <option value="" disabled>Year</option>
                   {FISCAL_YEARS.map(y => <option key={y} value={y}>{y}</option>)}
                 </select>
-                <ChevronDown size={14} className="absolute right-3 text-slate-400 pointer-events-none" />
+                <ChevronDown size={14} className="absolute right-2.5 text-slate-400 pointer-events-none" />
               </div>
             </div>
 
@@ -1437,13 +1280,31 @@ export default function BudgetAnalyzerApp() {
                 onClick={() => loadSampleDataset('kaduna_2025')}
                 className="text-xs font-bold px-3 py-2 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 transition-colors"
               >
-                Kaduna 2025 Demo
+                Kaduna Demo
               </button>
               <button
                 onClick={() => loadSampleDataset('lagos_2025')}
                 className="text-xs font-bold px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
               >
-                Lagos 2025 Demo
+                Lagos Demo
+              </button>
+            </div>
+
+            {/* USER PROFILE BADGE */}
+            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+              <div className="w-9 h-9 rounded-xl bg-slate-900 text-teal-400 font-black text-xs flex items-center justify-center">
+                {initials}
+              </div>
+              <div className="hidden md:block leading-tight">
+                <p className="text-xs font-black text-slate-800">{user.name}</p>
+                <p className="text-[10px] font-semibold text-slate-400">{user.role}</p>
+              </div>
+              <button
+                onClick={handleSignOut}
+                title="Sign Out"
+                className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors"
+              >
+                <LogOut size={16} />
               </button>
             </div>
           </div>
@@ -1453,31 +1314,33 @@ export default function BudgetAnalyzerApp() {
       {/* MAIN CONTENT AREA */}
       {!isWorkspaceReady ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8">
-          <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center mb-6">
-            <Database size={40} className="text-teal-500" />
+          <div className="w-20 h-20 bg-teal-50 border border-teal-200 rounded-3xl flex items-center justify-center mb-6 shadow-sm">
+            <UserCheck size={36} className="text-teal-600" />
           </div>
-          <h2 className="text-3xl font-black text-slate-800 mb-3 text-center">Welcome to NaijaBudget Pro</h2>
-          <p className="text-slate-500 max-w-lg text-center text-base mb-8">
-            Select a <span className="font-bold text-slate-700">State</span> and <span className="font-bold text-slate-700">Fiscal Year</span> from the top menu to build from scratch, or launch an interactive demo dataset below.
+          <h2 className="text-3xl font-black text-slate-800 mb-3 text-center">
+            Welcome, {user.name.split(' ')[0]}
+          </h2>
+          <p className="text-slate-500 max-w-lg text-center text-base mb-8 leading-relaxed">
+            Choose a <span className="font-bold text-slate-700">State</span> and <span className="font-bold text-slate-700">Year</span> at the top to start from a blank sheet, or load a ready-made sample below for your client walkthrough.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               onClick={() => loadSampleDataset('kaduna_2025')}
-              className="px-6 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-bold text-sm shadow-lg transition-all flex items-center gap-2"
+              className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-bold text-sm shadow-lg transition-all flex items-center gap-2"
             >
-              <Sparkles size={16} className="text-teal-400" /> Load Kaduna State 2025 Sample
+              <Sparkles size={16} className="text-teal-400" /> Open Kaduna State 2025 Demo
             </button>
             <button
               onClick={() => loadSampleDataset('lagos_2025')}
-              className="px-6 py-3 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-2xl font-bold text-sm shadow-sm transition-all flex items-center gap-2"
+              className="px-6 py-3.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-2xl font-bold text-sm shadow-sm transition-all flex items-center gap-2"
             >
-              <BarChart3 size={16} className="text-indigo-600" /> Load Lagos State 2025 Sample
+              <BarChart3 size={16} className="text-indigo-600" /> Open Lagos State 2025 Demo
             </button>
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="px-5 py-3 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded-2xl font-bold text-sm shadow-sm transition-all flex items-center gap-2"
+              className="px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded-2xl font-bold text-sm shadow-sm transition-all flex items-center gap-2"
             >
-              <Upload size={16} /> Import JSON
+              <Upload size={16} /> Import Saved File
             </button>
           </div>
         </div>
@@ -1489,65 +1352,71 @@ export default function BudgetAnalyzerApp() {
             <div className="flex bg-slate-200/60 p-1.5 rounded-2xl overflow-x-auto no-scrollbar">
               <button
                 onClick={() => setCurrentTab('state_summary')}
-                className={`px-6 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 shrink-0 ${currentTab === 'state_summary' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                className={`px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 shrink-0 ${currentTab === 'state_summary' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
               >
-                <LayoutDashboard size={18} /> State Summary
+                <LayoutDashboard size={17} /> State Summary
               </button>
               <button
                 onClick={() => setCurrentTab('mda_tracker')}
-                className={`px-6 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 shrink-0 ${currentTab === 'mda_tracker' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                className={`px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 shrink-0 ${currentTab === 'mda_tracker' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
               >
-                <Database size={18} /> MDA Budgets
+                <Database size={17} /> Ministry Budgets
               </button>
               <button
                 onClick={() => setCurrentTab('chart_analytics')}
-                className={`px-6 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 shrink-0 ${currentTab === 'chart_analytics' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                className={`px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 shrink-0 ${currentTab === 'chart_analytics' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
               >
-                <PieChart size={18} /> Chart Analytics
+                <PieChart size={17} /> Visual Charts
               </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={exportCSV}
-                title="Export CSV Report"
-                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 rounded-xl text-xs font-bold transition-all shadow-sm"
+                onClick={downloadFullReport}
+                className="flex items-center gap-2 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-black transition-all shadow-md"
               >
-                <Download size={15} /> CSV
+                <FileDown size={16} /> Download Full Report
+              </button>
+              <button
+                onClick={exportCSV}
+                title="Download Spreadsheet (CSV)"
+                className="flex items-center gap-1.5 px-3 py-2.5 bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 rounded-xl text-xs font-bold transition-all shadow-sm"
+              >
+                <Download size={14} /> CSV
               </button>
               <button
                 onClick={exportJSON}
-                title="Export Full Workspace JSON"
-                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 rounded-xl text-xs font-bold transition-all shadow-sm"
+                title="Save Backup (JSON)"
+                className="flex items-center gap-1.5 px-3 py-2.5 bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 rounded-xl text-xs font-bold transition-all shadow-sm"
               >
-                <Download size={15} /> JSON
+                <Download size={14} /> Backup
               </button>
               <button
                 onClick={() => fileInputRef.current?.click()}
-                title="Import Workspace JSON"
-                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 rounded-xl text-xs font-bold transition-all shadow-sm"
+                title="Import Backup"
+                className="p-2.5 bg-white border border-slate-200 text-slate-500 hover:text-slate-800 rounded-xl transition-all shadow-sm"
               >
-                <Upload size={15} /> Import
+                <Upload size={15} />
               </button>
               <button
                 onClick={resetWorkspace}
-                title="Reset Workspace"
-                className="p-2.5 bg-white border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 rounded-xl transition-all shadow-sm"
+                title="Clear Workspace"
+                className="p-2.5 bg-white border border-slate-200 text-slate-500 hover:text-red-600 rounded-xl transition-all shadow-sm"
               >
-                <RotateCcw size={16} />
+                <RotateCcw size={15} />
               </button>
               <button
                 onClick={() => window.print()}
-                title="Print Executive Report"
-                className="p-2.5 bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:border-slate-300 rounded-xl transition-all shadow-sm"
+                title="Print View"
+                className="p-2.5 bg-white border border-slate-200 text-slate-500 hover:text-slate-800 rounded-xl transition-all shadow-sm"
               >
-                <Printer size={16} />
+                <Printer size={15} />
               </button>
               <button
                 onClick={() => setIsDataEntryMode(!isDataEntryMode)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm ${isDataEntryMode ? 'bg-teal-50 border border-teal-200 text-teal-700' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all shadow-sm ${isDataEntryMode ? 'bg-teal-50 border border-teal-200 text-teal-700' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
               >
-                {isDataEntryMode ? <><Save size={16} /> Edit Mode</> : <><PieChart size={16} /> View Mode</>}
+                {isDataEntryMode ? <><Save size={15} /> Edit Mode</> : <><Eye size={15} /> View Mode</>}
               </button>
             </div>
           </div>
@@ -1558,41 +1427,41 @@ export default function BudgetAnalyzerApp() {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 print:grid-cols-4">
                 <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
                   <FigureDisplay
-                    label="Total Revenue"
+                    label="Total Expected Income"
                     value={totals.approved.totalRevenue}
-                    subLabel={`IGR Share: ${fiscalDiagnostics.igrDependency.toFixed(1)}% of Rec. Rev.`}
+                    subLabel={`Raised inside state: ${fiscalDiagnostics.igrShare.toFixed(0)}% of regular income`}
                   />
                 </div>
                 <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
                   <FigureDisplay
-                    label="Total Expenditure"
+                    label="Total Planned Spending"
                     value={totals.approved.totalExpenditure}
-                    subLabel={`Draft → Approved: ${fiscalDiagnostics.draftToApprovedDrift >= 0 ? '+' : ''}${fiscalDiagnostics.draftToApprovedDrift.toFixed(1)}%`}
+                    subLabel={`Change from Draft: ${fiscalDiagnostics.draftToApprovedDrift >= 0 ? '+' : ''}${fiscalDiagnostics.draftToApprovedDrift.toFixed(1)}%`}
                   />
                 </div>
                 <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
                   <FigureDisplay
-                    label="Fiscal Balance"
+                    label="Money Left Over / Gap"
                     value={totals.approved.closingBalance}
                     colorClass={totals.approved.closingBalance < 0 ? "text-red-500" : "text-teal-600"}
-                    subLabel={`Debt Service: ${fiscalDiagnostics.debtServiceRatio.toFixed(1)}% of Rec. Rev.`}
+                    subLabel={`Loan repayments: ${fiscalDiagnostics.debtShare.toFixed(0)}% of regular income`}
                   />
                 </div>
                 <div className="bg-slate-900 p-5 rounded-3xl shadow-sm text-white relative overflow-hidden">
                   <div className="absolute top-0 right-0 p-4 opacity-10"><PieChart size={64} /></div>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest relative z-10">CAPEX vs REC Ratio</p>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest relative z-10">Projects vs Running Costs</p>
                   <div className="mt-2 text-2xl font-bold text-teal-400 relative z-10 tracking-tight">
                     {totals.approved.totalExpenditure > 0
                       ? `${Math.round((budgetData.approved.capitalExpenditure / totals.approved.totalExpenditure) * 100)}% : ${Math.round((totals.approved.recurrentExpenditure / totals.approved.totalExpenditure) * 100)}%`
                       : '0% : 0%'}
                   </div>
-                  <p className="text-[10px] font-bold text-slate-400 mt-2 relative z-10">
-                    {activeState} State • FY {activeYear}
+                  <p className="text-[11px] font-semibold text-slate-400 mt-2 relative z-10">
+                    {activeState} State ({activeYear})
                   </p>
                 </div>
               </div>
 
-              {/* AUTOMATED FISCAL DIAGNOSTICS & ANOMALY ALERTS */}
+              {/* PLAIN-ENGLISH HEALTH CHECK ALERTS */}
               {fiscalDiagnostics.alerts.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {fiscalDiagnostics.alerts.map((alert, idx) => (
@@ -1614,8 +1483,8 @@ export default function BudgetAnalyzerApp() {
                         <CheckCircle2 size={18} className="text-teal-600 shrink-0 mt-0.5" />
                       )}
                       <div>
-                        <p className="text-xs font-black uppercase tracking-wider">{alert.title}</p>
-                        <p className="text-xs opacity-85 mt-0.5 leading-relaxed">{alert.detail}</p>
+                        <p className="text-xs font-black tracking-wide">{alert.title}</p>
+                        <p className="text-xs opacity-90 mt-0.5 leading-relaxed">{alert.detail}</p>
                       </div>
                     </div>
                   ))}
@@ -1624,10 +1493,10 @@ export default function BudgetAnalyzerApp() {
 
               {/* BUDGET SUMMARY TABLE */}
               <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden print:border-none print:shadow-none">
-                <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+                <div className="px-6 py-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
                   <div>
-                    <h3 className="font-bold text-lg text-slate-800">Budget Summary — {activeState} State ({activeYear})</h3>
-                    <p className="text-xs text-slate-500">Compare Draft, Proposed, and Approved estimates across revenue and expenditure lines.</p>
+                    <h3 className="font-bold text-lg text-slate-800">Budget Summary: {activeState} State ({activeYear})</h3>
+                    <p className="text-xs text-slate-500">Compare the early Draft, the Proposed budget, and the final Approved budget.</p>
                   </div>
                 </div>
                 <div className="overflow-x-auto">
@@ -1641,9 +1510,9 @@ export default function BudgetAnalyzerApp() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-50 text-sm">
-                      <tr className="bg-slate-50/80"><td colSpan={4} className="px-6 py-3 text-xs font-black text-slate-500 uppercase tracking-widest">Opening & Revenue</td></tr>
+                      <tr className="bg-slate-50/80"><td colSpan={4} className="px-6 py-3 text-xs font-black text-slate-500 uppercase tracking-widest">Income & Starting Cash</td></tr>
                       <tr>
-                        <td className="px-6 py-4 font-semibold text-slate-700">Opening Balance</td>
+                        <td className="px-6 py-4 font-semibold text-slate-700">Opening Balance (Carried Over)</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className={`px-4 py-2 ${stage === 'approved' ? 'bg-teal-50/10' : ''}`}>
                             <CurrencyInput value={budgetData[stage].openingBalance} onChange={(v) => handleBudgetChange(stage, 'openingBalance', v)} readOnly={!isDataEntryMode} />
@@ -1651,7 +1520,7 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
                       <tr>
-                        <td className="px-6 py-4 font-semibold text-slate-700">Govt. Share of FAAC</td>
+                        <td className="px-6 py-4 font-semibold text-slate-700">Federal Monthly Share (FAAC)</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className={`px-4 py-2 ${stage === 'approved' ? 'bg-teal-50/10' : ''}`}>
                             <CurrencyInput value={budgetData[stage].faac} onChange={(v) => handleBudgetChange(stage, 'faac', v)} readOnly={!isDataEntryMode} />
@@ -1659,7 +1528,7 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
                       <tr>
-                        <td className="px-6 py-4 font-semibold text-slate-700">Independent Revenue (IGR)</td>
+                        <td className="px-6 py-4 font-semibold text-slate-700">State Taxes & Fees (IGR)</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className={`px-4 py-2 ${stage === 'approved' ? 'bg-teal-50/10' : ''}`}>
                             <CurrencyInput value={budgetData[stage].igr} onChange={(v) => handleBudgetChange(stage, 'igr', v)} readOnly={!isDataEntryMode} />
@@ -1667,9 +1536,9 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
 
-                      <tr className="bg-slate-50/80"><td colSpan={4} className="px-6 py-3 text-xs font-black text-slate-500 uppercase tracking-widest">Expenditure</td></tr>
+                      <tr className="bg-slate-50/80"><td colSpan={4} className="px-6 py-3 text-xs font-black text-slate-500 uppercase tracking-widest">Day-to-Day Running Costs</td></tr>
                       <tr>
-                        <td className="px-6 py-4 font-semibold text-slate-700">Personnel Cost</td>
+                        <td className="px-6 py-4 font-semibold text-slate-700">Staff Salaries (Personnel)</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className={`px-4 py-2 ${stage === 'approved' ? 'bg-teal-50/10' : ''}`}>
                             <CurrencyInput value={budgetData[stage].personnel} onChange={(v) => handleBudgetChange(stage, 'personnel', v)} readOnly={!isDataEntryMode} />
@@ -1677,7 +1546,7 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
                       <tr>
-                        <td className="px-6 py-4 font-semibold text-slate-500 pl-10">Other Non-Debt Recurrent</td>
+                        <td className="px-6 py-4 font-semibold text-slate-500 pl-10">Office & Service Running Costs</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className={`px-4 py-2 ${stage === 'approved' ? 'bg-teal-50/10' : ''}`}>
                             <CurrencyInput value={budgetData[stage].otherNonDebt} onChange={(v) => handleBudgetChange(stage, 'otherNonDebt', v)} readOnly={!isDataEntryMode} />
@@ -1685,7 +1554,7 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
                       <tr>
-                        <td className="px-6 py-4 font-semibold text-slate-500 pl-10">Debt Service</td>
+                        <td className="px-6 py-4 font-semibold text-slate-500 pl-10">Loan Repayments (Debt Service)</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className={`px-4 py-2 ${stage === 'approved' ? 'bg-teal-50/10' : ''}`}>
                             <CurrencyInput value={budgetData[stage].debtService} onChange={(v) => handleBudgetChange(stage, 'debtService', v)} readOnly={!isDataEntryMode} />
@@ -1694,7 +1563,7 @@ export default function BudgetAnalyzerApp() {
                       </tr>
 
                       <tr className="bg-slate-50/50">
-                        <td className="px-6 py-4 font-bold text-slate-500 italic">Transfer to Capital Account</td>
+                        <td className="px-6 py-4 font-bold text-slate-500 italic">Regular Surplus Moved to Projects</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className="px-6 py-2 text-right font-bold text-slate-500">
                             {formatCurrency(totals[stage].transferToCapital)}
@@ -1702,7 +1571,7 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
 
-                      <tr className="bg-slate-50/80"><td colSpan={4} className="px-6 py-3 text-xs font-black text-slate-500 uppercase tracking-widest">Capital Receipts & Expenditure</td></tr>
+                      <tr className="bg-slate-50/80"><td colSpan={4} className="px-6 py-3 text-xs font-black text-slate-500 uppercase tracking-widest">Building Projects & Grants</td></tr>
                       <tr>
                         <td className="px-6 py-4 font-semibold text-slate-700">Aid and Grants</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
@@ -1712,7 +1581,7 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
                       <tr>
-                        <td className="px-6 py-4 font-semibold text-slate-700">CDF Receipts</td>
+                        <td className="px-6 py-4 font-semibold text-slate-700">Capital Fund Receipts (CDF)</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className={`px-4 py-2 ${stage === 'approved' ? 'bg-teal-50/10' : ''}`}>
                             <CurrencyInput value={budgetData[stage].cdfReceipts} onChange={(v) => handleBudgetChange(stage, 'cdfReceipts', v)} readOnly={!isDataEntryMode} />
@@ -1720,7 +1589,7 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
                       <tr className="border-t border-slate-200">
-                        <td className="px-6 py-5 font-black text-slate-800 text-base">Capital Expenditure</td>
+                        <td className="px-6 py-5 font-black text-slate-800 text-base">Building Projects (Capital Spending)</td>
                         {['draft', 'proposed', 'approved'].map(stage => (
                           <td key={stage} className={`px-4 py-2 ${stage === 'approved' ? 'bg-teal-50/10' : ''}`}>
                             <CurrencyInput value={budgetData[stage].capitalExpenditure} onChange={(v) => handleBudgetChange(stage, 'capitalExpenditure', v)} readOnly={!isDataEntryMode} className="font-bold border-slate-300" />
@@ -1728,15 +1597,14 @@ export default function BudgetAnalyzerApp() {
                         ))}
                       </tr>
 
-                      {/* FINAL TOTALS */}
                       <tr className="bg-slate-800 text-white shadow-inner">
-                        <td className="px-6 py-5 font-black text-lg">Total Revenue</td>
+                        <td className="px-6 py-5 font-black text-lg">Total Expected Income</td>
                         <td className="px-6 py-5 text-right font-bold">{formatCurrency(totals.draft.totalRevenue)}</td>
                         <td className="px-6 py-5 text-right font-bold">{formatCurrency(totals.proposed.totalRevenue)}</td>
                         <td className="px-6 py-5 text-right font-black text-teal-400 bg-slate-900/50">{formatCurrency(totals.approved.totalRevenue)}</td>
                       </tr>
                       <tr className="bg-slate-700 text-white">
-                        <td className="px-6 py-5 font-black text-lg">Total Expenditure</td>
+                        <td className="px-6 py-5 font-black text-lg">Total Planned Spending</td>
                         <td className="px-6 py-5 text-right font-bold">{formatCurrency(totals.draft.totalExpenditure)}</td>
                         <td className="px-6 py-5 text-right font-bold">{formatCurrency(totals.proposed.totalExpenditure)}</td>
                         <td className="px-6 py-5 text-right font-black text-blue-300 bg-slate-900/50">{formatCurrency(totals.approved.totalExpenditure)}</td>
@@ -1753,8 +1621,8 @@ export default function BudgetAnalyzerApp() {
               </div>
 
               <TrendAnalysisBlock
-                title="State Fiscal Trend Analysis"
-                subtitle="Interactive multi-year Approved Budget vs. Full Year Performance with execution rate overlay."
+                title="Multi-Year Budget vs Actual Spending"
+                subtitle="See how much the state promised to spend each year compared to what was actually spent."
               />
             </div>
           )}
@@ -1781,7 +1649,7 @@ export default function BudgetAnalyzerApp() {
                 <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm flex flex-col justify-center relative overflow-hidden">
                   <div className="absolute top-0 right-0 p-3 opacity-5"><Database size={48} /></div>
                   <FigureDisplay
-                    label="Total MDA Allocations"
+                    label="Total Ministry Budgets"
                     value={mdas.reduce((acc, curr) => acc + (curr.topAllocation || 0), 0)}
                     subLabel={manualStateBudget > 0 ? `${((mdas.reduce((a, c) => a + (c.topAllocation || 0), 0) / manualStateBudget) * 100).toFixed(1)}% of State Budget` : ''}
                   />
@@ -1789,14 +1657,14 @@ export default function BudgetAnalyzerApp() {
                 <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm flex flex-col justify-center relative overflow-hidden">
                   <div className="absolute top-0 right-0 p-3 opacity-5"><TrendingUp size={48} /></div>
                   <FigureDisplay
-                    label="Total Released"
+                    label="Total Money Released"
                     value={mdas.reduce((acc, curr) => acc + (curr.topReleased || 0), 0)}
                     colorClass="text-teal-600"
                   />
                 </div>
                 <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm flex flex-col justify-center relative overflow-hidden">
                   <div className="flex justify-between items-end mb-2 relative z-10">
-                    <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Overall Performance</p>
+                    <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Overall Release Rate</p>
                     <p className="text-xl font-bold text-slate-800">
                       {(() => {
                         const alloc = mdas.reduce((a, c) => a + (c.topAllocation || 0), 0);
@@ -1816,17 +1684,17 @@ export default function BudgetAnalyzerApp() {
               </div>
 
               <div className="flex justify-between items-center mb-4">
-                <h3 className="text-xl font-black text-slate-800">Hierarchical Ministry & Agency Builder</h3>
-                <button onClick={addMDA} className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-sm">
-                  <PlusCircle size={18} /> New MDA
+                <h3 className="text-xl font-black text-slate-800">Ministries, Departments & Agencies</h3>
+                <button onClick={addMDA} className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-sm text-sm">
+                  <PlusCircle size={18} /> Add Ministry
                 </button>
               </div>
 
               {mdas.length === 0 ? (
                 <div className="bg-white border-2 border-dashed border-slate-200 rounded-3xl p-12 text-center">
                   <Database size={48} className="mx-auto text-slate-300 mb-4" />
-                  <p className="text-slate-500 font-medium text-lg">No Ministries, Departments, or Agencies configured yet.</p>
-                  <p className="text-slate-400 text-sm mt-1">Click &quot;New MDA&quot; to begin building your budgets.</p>
+                  <p className="text-slate-500 font-medium text-lg">No Ministries or Agencies added yet.</p>
+                  <p className="text-slate-400 text-sm mt-1">Click &quot;Add Ministry&quot; to track how much each sector receives.</p>
                 </div>
               ) : (
                 <div className="space-y-6">
@@ -1847,16 +1715,16 @@ export default function BudgetAnalyzerApp() {
                                   onChange={(e) => updateMDA(mda.id, 'name', e.target.value)}
                                   className="w-full text-xl font-black text-slate-800 bg-transparent border-b-2 border-dashed border-slate-300 focus:border-teal-500 outline-none pb-1 appearance-none cursor-pointer"
                                 >
-                                  <option value="" disabled>Select Ministry, Dept, or Agency...</option>
+                                  <option value="" disabled>Choose Ministry or Agency...</option>
                                   {KADUNA_MDAS.map(name => <option key={name} value={name}>{name}</option>)}
                                 </select>
                               ) : (
-                                <h4 className="text-xl font-black text-slate-800">{mda.name || "Unnamed MDA"}</h4>
+                                <h4 className="text-xl font-black text-slate-800">{mda.name || "Unnamed Ministry"}</h4>
                               )}
 
                               <div className="flex flex-wrap items-center gap-2 mt-4">
                                 <button onClick={() => toggleSection(mda.id, 'eco')} className={`text-[11px] font-bold px-3 py-1.5 rounded-lg border transition-colors flex items-center gap-1 ${expandedSections[`${mda.id}-eco`] ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>
-                                  {expandedSections[`${mda.id}-eco`] ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Economic Classification
+                                  {expandedSections[`${mda.id}-eco`] ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Salaries & Projects
                                 </button>
                                 <button onClick={() => toggleSection(mda.id, 'func')} className={`text-[11px] font-bold px-3 py-1.5 rounded-lg border transition-colors flex items-center gap-1 ${expandedSections[`${mda.id}-func`] ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-indigo-50 text-indigo-700 border-indigo-100 hover:bg-indigo-100'}`}>
                                   {expandedSections[`${mda.id}-func`] ? <ChevronDown size={14} /> : <ChevronRight size={14} />} By Function
@@ -1865,11 +1733,11 @@ export default function BudgetAnalyzerApp() {
                                   {expandedSections[`${mda.id}-progList`] ? <ChevronDown size={14} /> : <ChevronRight size={14} />} By Programme
                                 </button>
                                 <button onClick={() => toggleSection(mda.id, 'cap')} className={`text-[11px] font-bold px-3 py-1.5 rounded-lg border transition-colors flex items-center gap-1 ${expandedSections[`${mda.id}-cap`] ? 'bg-amber-700 text-white border-amber-700' : 'bg-amber-50 text-amber-700 border-amber-100 hover:bg-amber-100'}`}>
-                                  {expandedSections[`${mda.id}-cap`] ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Sector Capital (Admin)
+                                  {expandedSections[`${mda.id}-cap`] ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Capital Projects
                                 </button>
                                 {isDataEntryMode && (
                                   <button onClick={() => addProgramme(mda.id)} className="text-[11px] font-bold px-3 py-1.5 rounded-lg border transition-colors flex items-center gap-1 bg-slate-900 text-white border-slate-900 hover:bg-slate-800 ml-auto shadow-sm">
-                                    <PlusCircle size={14} /> Add Dept/Agency
+                                    <PlusCircle size={14} /> Add Agency
                                   </button>
                                 )}
                               </div>
@@ -1879,19 +1747,19 @@ export default function BudgetAnalyzerApp() {
                           <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 lg:w-[55%]">
                             <div className="flex-1 min-w-[160px]">
                               <div className="flex justify-between items-end mb-1.5">
-                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Approved Allocation</label>
-                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${manualStateBudget > 0 ? 'text-teal-700 bg-teal-50 border-teal-100' : 'text-slate-400 bg-slate-50 border-slate-200'}`} title="% of State Approved Budget">
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Approved Budget</label>
+                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${manualStateBudget > 0 ? 'text-teal-700 bg-teal-50 border-teal-100' : 'text-slate-400 bg-slate-50 border-slate-200'}`}>
                                   {manualStateBudget > 0 ? ((mda.topAllocation / manualStateBudget) * 100).toFixed(1) : '0.0'}% of State
                                 </span>
                               </div>
                               <CurrencyInput value={mda.topAllocation} onChange={(v) => updateMDA(mda.id, 'topAllocation', v)} readOnly={!isDataEntryMode} className="!py-2.5 text-base" />
                             </div>
                             <div className="flex-1 min-w-[160px]">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Actual Released</label>
+                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Money Released</label>
                               <CurrencyInput value={mda.topReleased} onChange={(v) => updateMDA(mda.id, 'topReleased', v)} readOnly={!isDataEntryMode} className="!py-2.5 text-base" />
                             </div>
                             <div className="w-16 text-right shrink-0 pt-4">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Perf.</label>
+                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Rate</label>
                               <span className={`font-black text-xl ${perfPercent >= 70 ? 'text-teal-500' : perfPercent >= 40 ? 'text-amber-500' : 'text-red-500'}`}>
                                 {Math.round(perfPercent)}%
                               </span>
@@ -1919,7 +1787,7 @@ export default function BudgetAnalyzerApp() {
                             )}
                             {expandedSections[`${mda.id}-func`] && (
                               <DynamicClassificationTable
-                                title="Expenditure by Function"
+                                title="Spending by Function"
                                 items={mda.expByFunction}
                                 listKey="expByFunction"
                                 mdaId={mda.id}
@@ -1932,7 +1800,7 @@ export default function BudgetAnalyzerApp() {
                             )}
                             {expandedSections[`${mda.id}-progList`] && (
                               <DynamicClassificationTable
-                                title="Expenditure by Programme"
+                                title="Spending by Programme"
                                 items={mda.expByProgramme}
                                 listKey="expByProgramme"
                                 mdaId={mda.id}
@@ -1945,7 +1813,7 @@ export default function BudgetAnalyzerApp() {
                             )}
                             {expandedSections[`${mda.id}-cap`] && (
                               <DynamicClassificationTable
-                                title="Sector Capital Expenditure (Admin)"
+                                title="Major Capital Projects"
                                 items={mda.sectorCapital}
                                 listKey="sectorCapital"
                                 mdaId={mda.id}
@@ -1962,7 +1830,7 @@ export default function BudgetAnalyzerApp() {
                         {mda.programmes.length > 0 && (
                           <div className="p-5 bg-white border-t border-slate-200">
                             <div className="flex justify-between items-center mb-4 px-2">
-                              <h5 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">Departments & Agencies</h5>
+                              <h5 className="text-xs font-black text-slate-400 uppercase tracking-widest">Departments & Sub-Agencies</h5>
                             </div>
 
                             <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 divide-y divide-slate-200">
@@ -1983,18 +1851,18 @@ export default function BudgetAnalyzerApp() {
                                             placeholder="Department or Agency name..."
                                           />
                                         ) : (
-                                          <span className="flex-1 text-sm font-bold text-slate-700">{prog.name || "Unnamed Dept/Agency"}</span>
+                                          <span className="flex-1 text-sm font-bold text-slate-700">{prog.name || "Unnamed Agency"}</span>
                                         )}
                                         <button onClick={() => toggleProg(prog.id)} className={`ml-2 flex items-center gap-1 text-[11px] font-bold px-3 py-1.5 rounded-md transition-colors shadow-sm shrink-0 ${expandedProgs[prog.id] ? 'bg-slate-800 text-white' : 'bg-indigo-600 text-white hover:bg-indigo-700'}`}>
-                                          {expandedProgs[prog.id] ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Eco. Breakdown
+                                          {expandedProgs[prog.id] ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Breakdown
                                         </button>
                                       </div>
                                       <div className="flex items-end gap-3 w-full lg:w-auto mt-3 lg:mt-0">
                                         <div className="w-36 flex flex-col gap-1">
                                           <div className="flex justify-between items-end">
-                                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest hidden lg:block">Alloc.</label>
-                                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${mda.topAllocation > 0 ? 'text-indigo-700 bg-indigo-50 border-indigo-100' : 'text-slate-400 bg-slate-50 border-slate-200'}`} title="% of Parent MDA Allocation">
-                                              {mda.topAllocation > 0 ? ((prog.topAllocation / mda.topAllocation) * 100).toFixed(1) : '0.0'}% of MDA
+                                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest hidden lg:block">Budget</label>
+                                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${mda.topAllocation > 0 ? 'text-indigo-700 bg-indigo-50 border-indigo-100' : 'text-slate-400 bg-slate-50 border-slate-200'}`}>
+                                              {mda.topAllocation > 0 ? ((prog.topAllocation / mda.topAllocation) * 100).toFixed(1) : '0.0'}% of Ministry
                                             </span>
                                           </div>
                                           <CurrencyInput value={prog.topAllocation} onChange={(v) => updateProgramme(mda.id, prog.id, 'topAllocation', v)} readOnly={!isDataEntryMode} className="text-sm py-1.5 rounded-lg" />
@@ -2004,10 +1872,8 @@ export default function BudgetAnalyzerApp() {
                                           <CurrencyInput value={prog.topReleased} onChange={(v) => updateProgramme(mda.id, prog.id, 'topReleased', v)} readOnly={!isDataEntryMode} className="text-sm py-1.5 rounded-lg" />
                                         </div>
                                         <div className="w-16 text-right pb-1.5">
-                                          <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1">Perf.</span>
-                                          <span className="text-xs font-black text-slate-500">
-                                            {Math.round(progPerf)}%
-                                          </span>
+                                          <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1">Rate</span>
+                                          <span className="text-xs font-black text-slate-500">{Math.round(progPerf)}%</span>
                                         </div>
                                         {isDataEntryMode && (
                                           <button onClick={() => updateMDA(mda.id, 'programmes', mda.programmes.filter(p => p.id !== prog.id))} className="text-slate-300 hover:text-red-500 ml-2 pb-1.5">
@@ -2041,8 +1907,8 @@ export default function BudgetAnalyzerApp() {
               )}
 
               <TrendAnalysisBlock
-                title="MDA Contextual Trend Analysis"
-                subtitle="Visualize fiscal trends specifically related to the MDA Budgets context."
+                title="Multi-Year Ministry Spending Context"
+                subtitle="Compare overall state budget growth alongside your ministry figures."
               />
             </div>
           )}
@@ -2052,14 +1918,14 @@ export default function BudgetAnalyzerApp() {
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
                 <div>
-                  <h3 className="text-xl font-black text-slate-800">Advanced Visual Analytics Canvas</h3>
-                  <p className="text-sm text-slate-500">Build interactive Bar, Area, Line, Donut, Composed, and MDA comparison charts.</p>
+                  <h3 className="text-xl font-black text-slate-800">Visual Charts Board</h3>
+                  <p className="text-sm text-slate-500">All pie charts show direct labels on every slice. Toggle legends on or off on any card.</p>
                 </div>
                 <button
                   onClick={() => setShowChartModal(true)}
-                  className="flex items-center gap-2 bg-slate-900 text-white px-6 py-3 rounded-2xl font-black hover:bg-slate-800 transition-all shadow-xl shrink-0"
+                  className="flex items-center gap-2 bg-slate-900 text-white px-6 py-3 rounded-2xl font-black hover:bg-slate-800 transition-all shadow-xl shrink-0 text-sm"
                 >
-                  <PlusCircle size={20} className="text-teal-400" /> New Chart
+                  <PlusCircle size={19} className="text-teal-400" /> New Chart
                 </button>
               </div>
 
@@ -2068,8 +1934,8 @@ export default function BudgetAnalyzerApp() {
                   <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mb-6">
                     <BarChart3 size={40} className="text-slate-300" />
                   </div>
-                  <h4 className="text-lg font-black text-slate-800">Canvas is empty</h4>
-                  <p className="text-slate-500 max-w-sm mt-2">Click &quot;New Chart&quot; to start visualizing comparisons between years, MDAs, and revenue streams.</p>
+                  <h4 className="text-lg font-black text-slate-800">Your chart board is empty</h4>
+                  <p className="text-slate-500 max-w-sm mt-2">Click &quot;New Chart&quot; to add pie charts, bar charts, or ministry comparisons.</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pb-20">
@@ -2079,6 +1945,7 @@ export default function BudgetAnalyzerApp() {
                       chart={chart}
                       trendData={trendData}
                       onRemove={() => removeAnalyticsChart(chart.id)}
+                      onToggleLegend={() => toggleChartLegend(chart.id)}
                       onExpand={() => setFullscreenChart(chart)}
                       displayedYears={displayedTrendYears}
                       mdas={mdas}
@@ -2091,7 +1958,7 @@ export default function BudgetAnalyzerApp() {
             </div>
           )}
 
-          <div className="h-32"></div>
+          <div className="h-28"></div>
 
           {showChartModal && (
             <ChartConfigModal
@@ -2106,7 +1973,7 @@ export default function BudgetAnalyzerApp() {
                 <div className="flex justify-between items-center mb-4">
                   <div>
                     <span className="px-2.5 py-1 bg-slate-100 text-[10px] font-black text-slate-500 rounded-lg uppercase tracking-widest">
-                      {fullscreenChart.type} • {fullscreenChart.metric.replace(/_/g, ' ')}
+                      {fullscreenChart.type} | {fullscreenChart.metric.replace(/_/g, ' ')}
                     </span>
                     <h3 className="text-2xl font-black text-slate-900 mt-1">{fullscreenChart.title}</h3>
                   </div>
@@ -2132,34 +1999,36 @@ export default function BudgetAnalyzerApp() {
             </div>
           )}
 
+          {/* FLOATING REPORT & STORYTELLER BUTTON */}
           <button
             onClick={() => setAiPanelOpen(true)}
-            title="Open Fiscal Copilot"
-            className="fixed bottom-8 right-8 bg-slate-900 text-white p-4 rounded-full shadow-2xl hover:scale-105 transition-transform flex items-center justify-center group z-40 print:hidden border-4 border-white"
+            title="Open Plain-Language Budget Report Assistant"
+            className="fixed bottom-8 right-8 bg-slate-900 text-white px-5 py-4 rounded-full shadow-2xl hover:scale-105 transition-transform flex items-center gap-2.5 group z-40 print:hidden border-4 border-white"
           >
-            <Sparkles size={24} className="text-teal-400 group-hover:rotate-12 transition-transform" />
+            <Sparkles size={22} className="text-teal-400 group-hover:rotate-12 transition-transform" />
+            <span className="font-black text-sm hidden sm:inline">Budget Report Assistant</span>
           </button>
         </main>
       )}
 
-      {/* AI ADVOCACY ASSISTANT PANEL */}
+      {/* PLAIN-LANGUAGE REPORT & ADVOCACY DRAWER */}
       {aiPanelOpen && (
-        <div className="fixed inset-0 bg-slate-900/20 backdrop-blur-sm z-50 flex justify-end">
-          <aside className="w-full md:w-[480px] bg-white h-full shadow-2xl flex flex-col border-l border-slate-200">
+        <div className="fixed inset-0 bg-slate-900/25 backdrop-blur-sm z-50 flex justify-end">
+          <aside className="w-full md:w-[500px] bg-white h-full shadow-2xl flex flex-col border-l border-slate-200">
             <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-slate-800 rounded-xl"><Sparkles size={22} className="text-teal-400" /></div>
                 <div>
-                  <h3 className="font-black text-lg leading-tight">Fiscal Copilot</h3>
-                  <p className="text-slate-400 text-xs uppercase tracking-wider font-bold mt-1">
-                    {effectiveApiKey ? "Gemini AI + Local Engine" : "Offline Diagnostics Engine"}
+                  <h3 className="font-black text-lg leading-tight">Budget Report Assistant</h3>
+                  <p className="text-slate-400 text-xs font-semibold mt-0.5">
+                    Plain everyday English for citizens, teachers, doctors, and students
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setShowKeyInput(!showKeyInput)}
-                  title="Configure Gemini API Key"
+                  title="Optional Gemini API Key"
                   className="text-slate-400 hover:text-teal-400 bg-slate-800 p-2 rounded-xl transition-colors"
                 >
                   <KeyRound size={18} />
@@ -2173,20 +2042,20 @@ export default function BudgetAnalyzerApp() {
             {showKeyInput && (
               <div className="px-6 py-4 bg-slate-800 text-white border-b border-slate-700 shrink-0">
                 <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1.5">
-                  Optional Gemini API Key (saved locally in browser)
+                  Optional Gemini API Key (saved only in your browser)
                 </label>
                 <input
                   type="password"
                   value={userApiKey}
                   onChange={(e) => saveApiKey(e.target.value)}
-                  placeholder="AIzaSy... (leave blank to use built-in fiscal engine)"
+                  placeholder="Leave blank to use the built-in plain-English writer"
                   className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white outline-none focus:border-teal-400"
                 />
               </div>
             )}
 
-            <div className="p-6 border-b border-slate-100 bg-slate-50 shrink-0">
-              <p className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-3">Analysis Persona</p>
+            <div className="p-5 border-b border-slate-100 bg-slate-50 shrink-0">
+              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2.5">Choose Report Section</p>
               <div className="flex bg-slate-200/60 p-1.5 rounded-2xl">
                 <button
                   onClick={() => setAiMode('explanation')}
@@ -2204,34 +2073,44 @@ export default function BudgetAnalyzerApp() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 bg-slate-50">
-              {aiResponse ? (
+              {activeStoryText ? (
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm leading-relaxed whitespace-pre-wrap text-sm text-slate-700">
-                  {aiResponse}
+                  {activeStoryText}
                 </div>
               ) : (
-                <div className="h-full flex flex-col items-center justify-center text-center px-8 opacity-60">
+                <div className="h-full flex flex-col items-center justify-center text-center px-8 opacity-70">
                   <FileText size={48} className="text-slate-300 mb-4" />
-                  <p className="text-slate-500 font-medium">Ready to analyze {activeState ? `${activeState} State` : 'workspace'} data.</p>
+                  <p className="text-slate-600 font-semibold">
+                    Click below to write a clear, human-friendly summary for {activeState ? `${activeState} State` : 'your workspace'}.
+                  </p>
                 </div>
               )}
             </div>
 
-            <div className="p-6 bg-white border-t border-slate-200 shrink-0">
+            <div className="p-5 bg-white border-t border-slate-200 shrink-0 space-y-2.5">
               <button
-                onClick={invokeGeminiAI}
+                onClick={invokeStoryteller}
                 disabled={aiLoading}
-                className="w-full py-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition-colors shadow-xl"
+                className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 transition-colors shadow-lg"
               >
                 {aiLoading ? (
-                  <><Activity size={20} className="animate-spin text-teal-400" /> Processing Analysis...</>
+                  <><Activity size={18} className="animate-spin text-teal-400" /> Writing Report...</>
                 ) : (
-                  <><Sparkles size={20} className="text-teal-400" /> Generate {aiMode === 'explanation' ? 'Explanation' : 'Brief'}</>
+                  <><Sparkles size={18} className="text-teal-400" /> Write {aiMode === 'explanation' ? 'Objective Data Summary' : 'Advocacy Brief'}</>
                 )}
               </button>
+
+              <button
+                onClick={downloadFullReport}
+                className="w-full py-3 bg-teal-600 hover:bg-teal-700 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 transition-colors shadow-sm"
+              >
+                <FileDown size={18} /> Download Full Report (Both Briefs + Charts)
+              </button>
+
               {!effectiveApiKey && (
-                <div className="mt-3 flex items-start gap-2 text-[11px] text-teal-800 bg-teal-50 p-3 rounded-xl border border-teal-200">
-                  <AlertCircle size={15} className="shrink-0 mt-0.5 text-teal-600" />
-                  <span>Running in Instant Offline Diagnostics Mode. Click the key icon above to connect a live Gemini API key.</span>
+                <div className="flex items-start gap-2 text-[11px] text-teal-800 bg-teal-50 p-2.5 rounded-xl border border-teal-200">
+                  <AlertCircle size={14} className="shrink-0 mt-0.5 text-teal-600" />
+                  <span>Using the built-in plain-English writer. Click the key icon above if you want to connect Gemini AI.</span>
                 </div>
               )}
             </div>
@@ -2245,29 +2124,30 @@ export default function BudgetAnalyzerApp() {
 function ChartConfigModal({ onClose, onAdd }) {
   const [config, setConfig] = useState({
     title: '',
-    type: 'bar',
-    metric: 'budget_vs_actual',
+    type: 'pie',
+    metric: 'revenue_mix',
+    showLegend: false,
     selectedMdaId: ''
   });
 
   const CHART_TYPES = [
+    { id: 'pie', label: 'Labeled Pie', icon: PieChart },
     { id: 'bar', label: 'Bar Chart', icon: BarChart3 },
     { id: 'area', label: 'Area Chart', icon: AreaChart },
     { id: 'line', label: 'Line Trend', icon: LineChart },
-    { id: 'pie', label: 'Donut / Pie', icon: PieChart },
     { id: 'composed', label: 'Composed', icon: TrendingUp },
-    { id: 'comparison', label: 'Comparison', icon: Layers }
+    { id: 'comparison', label: 'Progress Bars', icon: Layers }
   ];
 
   const METRICS = [
-    { id: 'budget_vs_actual', label: 'Budget vs Performance (Multi-Year)' },
-    { id: 'total_revenue', label: 'Aggregate Approved Trend' },
-    { id: 'total_expenditure', label: 'Full Year Performance Trend' },
-    { id: 'revenue_mix', label: 'Revenue Mix (FAAC / IGR / Grants / CDF)' },
-    { id: 'expenditure_split', label: 'Expenditure Split (Recurrent vs CAPEX)' },
-    { id: 'stage_variance', label: 'Stage Variance (Draft / Proposed / Approved)' },
-    { id: 'mda_comparison', label: 'MDA Allocation vs Released' },
-    { id: 'mda_execution', label: 'MDA Execution % Leaderboard' }
+    { id: 'revenue_mix', label: 'Where the State Gets Its Money' },
+    { id: 'expenditure_split', label: 'How the State Spends Its Money' },
+    { id: 'budget_vs_actual', label: 'Multi-Year Budget vs Actual Spending' },
+    { id: 'stage_variance', label: 'Draft vs Proposed vs Approved' },
+    { id: 'mda_comparison', label: 'Ministry Budgets vs Money Released' },
+    { id: 'mda_execution', label: 'Ministry Release Leaderboard (%)' },
+    { id: 'total_revenue', label: 'Approved Budget Over Time' },
+    { id: 'total_expenditure', label: 'Actual Spending Over Time' }
   ];
 
   return (
@@ -2276,7 +2156,7 @@ function ChartConfigModal({ onClose, onAdd }) {
         <div className="bg-slate-900 p-6 text-white flex justify-between items-center shrink-0">
           <div className="flex items-center gap-3">
             <PieChart className="text-teal-400" size={24} />
-            <h3 className="font-black text-xl">Configure Analytics Chart</h3>
+            <h3 className="font-black text-xl">Create a New Chart</h3>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-xl transition-colors"><X /></button>
         </div>
@@ -2286,7 +2166,7 @@ function ChartConfigModal({ onClose, onAdd }) {
             <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2 block">Chart Title</label>
             <input
               type="text"
-              placeholder="e.g. Health Sector vs Total Budget"
+              placeholder="e.g. Where Kaduna State Gets Its Money"
               className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none font-bold"
               value={config.title}
               onChange={e => setConfig({ ...config, title: e.target.value })}
@@ -2295,14 +2175,14 @@ function ChartConfigModal({ onClose, onAdd }) {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
-              <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2 block">Visualization Type</label>
+              <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2 block">Chart Style</label>
               <div className="grid grid-cols-2 gap-2">
                 {CHART_TYPES.map(t => {
                   const Icon = t.icon;
                   return (
                     <button
                       key={t.id}
-                      onClick={() => setConfig({ ...config, type: t.id })}
+                      onClick={() => setConfig({ ...config, type: t.id, showLegend: t.id !== 'pie' })}
                       className={`px-3 py-2.5 text-xs font-bold rounded-xl border text-left flex items-center justify-between transition-all ${config.type === t.id ? 'bg-teal-50 border-teal-500 text-teal-700' : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'}`}
                     >
                       <span>{t.label}</span>
@@ -2311,10 +2191,26 @@ function ChartConfigModal({ onClose, onAdd }) {
                   );
                 })}
               </div>
+
+              {/* OPTIONAL LEGEND SWITCH */}
+              <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-bold text-slate-700">Show Legend</p>
+                  <p className="text-[11px] text-slate-400">Optional (pie slices are already labeled)</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConfig({ ...config, showLegend: !config.showLegend })}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black transition-colors ${config.showLegend ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'}`}
+                >
+                  {config.showLegend ? 'On' : 'Off'}
+                </button>
+              </div>
             </div>
+
             <div>
-              <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2 block">Core Metric</label>
-              <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-1">
+              <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2 block">What to Show</label>
+              <div className="flex flex-col gap-1.5 max-h-60 overflow-y-auto pr-1">
                 {METRICS.map(m => (
                   <button
                     key={m.id}
@@ -2331,9 +2227,9 @@ function ChartConfigModal({ onClose, onAdd }) {
           <button
             disabled={!config.title}
             onClick={() => onAdd(config)}
-            className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-lg shadow-xl hover:bg-slate-800 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-base shadow-xl hover:bg-slate-800 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Deploy Chart to Workspace
+            Add Chart to Board
           </button>
         </div>
       </div>
@@ -2341,31 +2237,44 @@ function ChartConfigModal({ onClose, onAdd }) {
   );
 }
 
-function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetData, totals, height = 260 }) {
+function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetData, totals, height = 270 }) {
+  const showLegend = Boolean(chart.showLegend);
+
   // 1. Revenue Mix
   if (chart.metric === 'revenue_mix') {
     const app = budgetData.approved;
     const data = [
-      { name: 'FAAC', value: app.faac || 0 },
-      { name: 'IGR', value: app.igr || 0 },
-      { name: 'Aids & Grants', value: app.aidsAndGrants || 0 },
-      { name: 'CDF Receipts', value: app.cdfReceipts || 0 },
-      { name: 'Opening Bal.', value: app.openingBalance || 0 }
+      { name: 'Federal Share', value: app.faac || 0 },
+      { name: 'State Taxes', value: app.igr || 0 },
+      { name: 'Aid & Grants', value: app.aidsAndGrants || 0 },
+      { name: 'Capital Funds', value: app.cdfReceipts || 0 },
+      { name: 'Carried Over', value: app.openingBalance || 0 }
     ].filter(d => d.value > 0);
 
     if (data.length === 0) {
-      return <EmptyChartState message="Enter Approved Revenue figures in State Summary to populate this chart." />;
+      return <EmptyChartState message="Enter Approved Income numbers in State Summary to view this chart." />;
     }
 
     if (chart.type === 'pie') {
       return (
         <ResponsiveContainer width="100%" height={height}>
           <RechartsPieChart>
-            <Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius="52%" outerRadius="82%" paddingAngle={3}>
+            <Pie
+              data={data}
+              dataKey="value"
+              nameKey="name"
+              cx="50%"
+              cy="50%"
+              innerRadius="44%"
+              outerRadius="70%"
+              paddingAngle={3}
+              label={renderPieLabel}
+              labelLine={{ stroke: '#94a3b8', strokeWidth: 1 }}
+            >
               {data.map((_, i) => <Cell key={i} fill={CHART_PALETTE[i % CHART_PALETTE.length]} />)}
             </Pie>
             <Tooltip formatter={(v) => formatCurrency(v)} />
-            <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
+            {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
           </RechartsPieChart>
         </ResponsiveContainer>
       );
@@ -2378,6 +2287,7 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
           <XAxis dataKey="name" tick={{ fontSize: 11, fontWeight: 700, fill: '#64748b' }} />
           <YAxis tickFormatter={formatShortCurrency} tick={{ fontSize: 11, fill: '#64748b' }} width={66} />
           <Tooltip formatter={(v) => formatCurrency(v)} />
+          {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
           <Bar dataKey="value" name="Approved Amount" fill="#0d9488" radius={[8, 8, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
@@ -2388,25 +2298,36 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
   if (chart.metric === 'expenditure_split') {
     const app = budgetData.approved;
     const data = [
-      { name: 'Capital Exp.', value: app.capitalExpenditure || 0 },
-      { name: 'Personnel', value: app.personnel || 0 },
-      { name: 'Non-Debt Rec.', value: app.otherNonDebt || 0 },
-      { name: 'Debt Service', value: app.debtService || 0 }
+      { name: 'Building Projects', value: app.capitalExpenditure || 0 },
+      { name: 'Staff Salaries', value: app.personnel || 0 },
+      { name: 'Daily Running', value: app.otherNonDebt || 0 },
+      { name: 'Loan Repayment', value: app.debtService || 0 }
     ].filter(d => d.value > 0);
 
     if (data.length === 0) {
-      return <EmptyChartState message="Enter Approved Expenditure figures in State Summary to populate this chart." />;
+      return <EmptyChartState message="Enter Approved Spending numbers in State Summary to view this chart." />;
     }
 
     if (chart.type === 'pie') {
       return (
         <ResponsiveContainer width="100%" height={height}>
           <RechartsPieChart>
-            <Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius="52%" outerRadius="82%" paddingAngle={3}>
+            <Pie
+              data={data}
+              dataKey="value"
+              nameKey="name"
+              cx="50%"
+              cy="50%"
+              innerRadius="44%"
+              outerRadius="70%"
+              paddingAngle={3}
+              label={renderPieLabel}
+              labelLine={{ stroke: '#94a3b8', strokeWidth: 1 }}
+            >
               {data.map((_, i) => <Cell key={i} fill={CHART_PALETTE[i % CHART_PALETTE.length]} />)}
             </Pie>
             <Tooltip formatter={(v) => formatCurrency(v)} />
-            <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
+            {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
           </RechartsPieChart>
         </ResponsiveContainer>
       );
@@ -2419,13 +2340,14 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
           <XAxis dataKey="name" tick={{ fontSize: 11, fontWeight: 700, fill: '#64748b' }} />
           <YAxis tickFormatter={formatShortCurrency} tick={{ fontSize: 11, fill: '#64748b' }} width={66} />
           <Tooltip formatter={(v) => formatCurrency(v)} />
+          {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
           <Bar dataKey="value" name="Approved Amount" fill="#4f46e5" radius={[8, 8, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     );
   }
 
-  // 3. Stage Variance (Draft vs Proposed vs Approved)
+  // 3. Stage Variance
   if (chart.metric === 'stage_variance') {
     const data = [
       { stage: 'Draft', revenue: totals.draft.totalRevenue, expenditure: totals.draft.totalExpenditure, capex: budgetData.draft.capitalExpenditure },
@@ -2440,26 +2362,26 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
           <XAxis dataKey="stage" tick={{ fontSize: 11, fontWeight: 700, fill: '#64748b' }} />
           <YAxis tickFormatter={formatShortCurrency} tick={{ fontSize: 11, fill: '#64748b' }} width={66} />
           <Tooltip formatter={(v) => formatCurrency(v)} />
-          <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
-          <Bar dataKey="revenue" name="Total Revenue" fill="#0d9488" radius={[6, 6, 0, 0]} />
-          <Bar dataKey="expenditure" name="Total Expenditure" fill="#0f172a" radius={[6, 6, 0, 0]} />
-          <Bar dataKey="capex" name="Capital Exp." fill="#4f46e5" radius={[6, 6, 0, 0]} />
+          {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
+          <Bar dataKey="revenue" name="Expected Income" fill="#0d9488" radius={[6, 6, 0, 0]} />
+          <Bar dataKey="expenditure" name="Planned Spending" fill="#0f172a" radius={[6, 6, 0, 0]} />
+          <Bar dataKey="capex" name="Building Projects" fill="#4f46e5" radius={[6, 6, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     );
   }
 
-  // 4. MDA Comparison (Allocation vs Released)
+  // 4. MDA Comparison
   if (chart.metric === 'mda_comparison') {
     const data = mdas.slice(0, 8).map(m => ({
-      name: (m.name || `MDA ${m.code}`).slice(0, 18),
-      fullName: m.name || `MDA ${m.code}`,
+      name: (m.name || `Ministry ${m.code}`).slice(0, 18),
+      fullName: m.name || `Ministry ${m.code}`,
       allocation: m.topAllocation || 0,
       released: m.topReleased || 0
     }));
 
     if (data.length === 0) {
-      return <EmptyChartState message="Add MDAs in the MDA Budgets tab to compare sectoral allocations." />;
+      return <EmptyChartState message="Add ministries in the Ministry Budgets tab to compare them here." />;
     }
 
     if (chart.type === 'comparison') {
@@ -2472,16 +2394,13 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
             return (
               <div key={idx} className="space-y-1">
                 <div className="flex justify-between text-[11px] font-bold">
-                  <span className="text-slate-700 truncate max-w-[60%]">{m.fullName}</span>
+                  <span className="text-slate-700 truncate max-w-[58%]">{m.fullName}</span>
                   <span className="text-slate-900">
                     {formatShortCurrency(m.released)} / {formatShortCurrency(m.allocation)} ({Math.round(relPct)}%)
                   </span>
                 </div>
                 <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-indigo-600 rounded-full transition-all duration-500"
-                    style={{ width: `${allocPct}%` }}
-                  />
+                  <div className="h-full bg-indigo-600 rounded-full transition-all duration-500" style={{ width: `${allocPct}%` }} />
                 </div>
               </div>
             );
@@ -2497,7 +2416,7 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
           <XAxis dataKey="name" tick={{ fontSize: 10, fontWeight: 700, fill: '#64748b' }} />
           <YAxis tickFormatter={formatShortCurrency} tick={{ fontSize: 11, fill: '#64748b' }} width={66} />
           <Tooltip formatter={(v) => formatCurrency(v)} />
-          <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
+          {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
           <Bar dataKey="allocation" name="Approved" fill="#4f46e5" radius={[6, 6, 0, 0]} />
           <Bar dataKey="released" name="Released" fill="#0d9488" radius={[6, 6, 0, 0]} />
         </BarChart>
@@ -2505,18 +2424,18 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
     );
   }
 
-  // 5. MDA Execution Leaderboard (%)
+  // 5. MDA Execution Leaderboard
   if (chart.metric === 'mda_execution') {
     const data = mdas
       .filter(m => m.topAllocation > 0)
       .map(m => ({
-        name: (m.name || `MDA ${m.code}`).slice(0, 18),
+        name: (m.name || `Ministry ${m.code}`).slice(0, 18),
         execution: Number(((m.topReleased / m.topAllocation) * 100).toFixed(1))
       }))
       .sort((a, b) => b.execution - a.execution);
 
     if (data.length === 0) {
-      return <EmptyChartState message="Enter MDA allocations and releases to view the Execution Leaderboard." />;
+      return <EmptyChartState message="Enter ministry budgets and releases to see the leaderboard." />;
     }
 
     return (
@@ -2525,16 +2444,17 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
           <XAxis type="number" domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fontSize: 11, fill: '#64748b' }} />
           <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fontWeight: 700, fill: '#334155' }} width={115} />
-          <Tooltip formatter={(v) => [`${v}%`, 'Execution Rate']} />
-          <Bar dataKey="execution" name="Execution %" fill="#0d9488" radius={[0, 8, 8, 0]} barSize={20} />
+          <Tooltip formatter={(v) => [`${v}%`, 'Released %']} />
+          {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
+          <Bar dataKey="execution" name="Released %" fill="#0d9488" radius={[0, 8, 8, 0]} barSize={20} />
         </BarChart>
       </ResponsiveContainer>
     );
   }
 
-  // 6. Multi-Year Time Series (budget_vs_actual, total_revenue, total_expenditure)
+  // 6. Multi-Year Time Series
   if (displayedYears.length === 0) {
-    return <EmptyChartState message="No years selected in range. Update fiscal range in State Summary tab." />;
+    return <EmptyChartState message="Pick a year range in State Summary to view multi-year trends." />;
   }
 
   const series = displayedYears.map(y => {
@@ -2557,11 +2477,11 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
           <XAxis dataKey="year" tick={{ fontSize: 11, fontWeight: 700, fill: '#64748b' }} />
           <YAxis yAxisId="left" tickFormatter={formatShortCurrency} tick={{ fontSize: 11, fill: '#64748b' }} width={66} />
           <YAxis yAxisId="right" orientation="right" domain={[0, 120]} tickFormatter={(v) => `${v}%`} tick={{ fontSize: 10, fill: '#4f46e5' }} width={40} />
-          <Tooltip formatter={(v, name) => name === 'Exec. %' ? [`${v}%`, name] : [formatCurrency(v), name]} />
-          <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
+          <Tooltip formatter={(v, name) => name === 'Spent %' ? [`${v}%`, name] : [formatCurrency(v), name]} />
+          {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
           <Bar yAxisId="left" dataKey="approved" name="Approved" fill="#0d9488" radius={[6, 6, 0, 0]} />
-          <Bar yAxisId="left" dataKey="performance" name="Performance" fill="#0f172a" radius={[6, 6, 0, 0]} />
-          <Line yAxisId="right" type="monotone" dataKey="execRate" name="Exec. %" stroke="#4f46e5" strokeWidth={2.5} dot={{ r: 3 }} />
+          <Bar yAxisId="left" dataKey="performance" name="Actual Spending" fill="#0f172a" radius={[6, 6, 0, 0]} />
+          <Line yAxisId="right" type="monotone" dataKey="execRate" name="Spent %" stroke="#4f46e5" strokeWidth={2.5} dot={{ r: 3 }} />
         </ComposedChart>
       </ResponsiveContainer>
     );
@@ -2575,6 +2495,7 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
           <XAxis dataKey="year" tick={{ fontSize: 11, fontWeight: 700, fill: '#64748b' }} />
           <YAxis tickFormatter={formatShortCurrency} tick={{ fontSize: 11, fill: '#64748b' }} width={66} />
           <Tooltip formatter={(v) => formatCurrency(v)} />
+          {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
           <Area type="monotone" dataKey="value" name={chart.title} stroke="#0d9488" fill="#0d9488" fillOpacity={0.18} strokeWidth={3} />
         </RechartsAreaChart>
       </ResponsiveContainer>
@@ -2589,6 +2510,7 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
           <XAxis dataKey="year" tick={{ fontSize: 11, fontWeight: 700, fill: '#64748b' }} />
           <YAxis tickFormatter={formatShortCurrency} tick={{ fontSize: 11, fill: '#64748b' }} width={66} />
           <Tooltip formatter={(v) => formatCurrency(v)} />
+          {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
           <Line type="monotone" dataKey="value" name={chart.title} stroke="#4f46e5" strokeWidth={3} dot={{ r: 4, fill: '#4f46e5' }} />
         </RechartsLineChart>
       </ResponsiveContainer>
@@ -2602,6 +2524,7 @@ function AnalyticsChartVisual({ chart, trendData, displayedYears, mdas, budgetDa
         <XAxis dataKey="year" tick={{ fontSize: 11, fontWeight: 700, fill: '#64748b' }} />
         <YAxis tickFormatter={formatShortCurrency} tick={{ fontSize: 11, fill: '#64748b' }} width={66} />
         <Tooltip formatter={(v) => formatCurrency(v)} />
+        {showLegend && <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />}
         <Bar dataKey="value" name={chart.title} fill="#0f172a" radius={[8, 8, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
@@ -2616,17 +2539,27 @@ function EmptyChartState({ message }) {
   );
 }
 
-function AnalyticsChartCard({ chart, trendData, onRemove, onExpand, displayedYears, mdas, budgetData, totals }) {
+function AnalyticsChartCard({ chart, trendData, onRemove, onToggleLegend, onExpand, displayedYears, mdas, budgetData, totals }) {
   return (
     <div className="bg-white rounded-[32px] border border-slate-200 shadow-sm p-6 flex flex-col hover:shadow-md transition-shadow group relative overflow-hidden">
-      <div className="flex justify-between items-start mb-3 relative z-10">
+      <div className="flex justify-between items-start gap-2 mb-3 relative z-10">
         <div>
           <span className="px-2 py-1 bg-slate-100 text-[10px] font-black text-slate-500 rounded-lg uppercase tracking-widest mb-2 inline-block">
-            {chart.type} • {chart.metric.replace(/_/g, ' ')}
+            {chart.type} | {chart.metric.replace(/_/g, ' ')}
           </span>
           <h4 className="text-lg font-black text-slate-800 leading-tight">{chart.title}</h4>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
+          {chart.type !== 'comparison' && (
+            <button
+              onClick={onToggleLegend}
+              title="Toggle Legend On or Off"
+              className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 ${chart.showLegend ? 'bg-teal-50 border-teal-200 text-teal-700' : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'}`}
+            >
+              {chart.showLegend ? <Eye size={12} /> : <EyeOff size={12} />}
+              Legend
+            </button>
+          )}
           <button onClick={onExpand} title="Expand Chart" className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-50 rounded-lg transition-colors">
             <Maximize2 size={16} />
           </button>
@@ -2636,7 +2569,7 @@ function AnalyticsChartCard({ chart, trendData, onRemove, onExpand, displayedYea
         </div>
       </div>
 
-      <div className="flex-1 relative min-h-[260px]">
+      <div className="flex-1 relative min-h-[270px]">
         <AnalyticsChartVisual
           chart={chart}
           trendData={trendData}
@@ -2644,13 +2577,13 @@ function AnalyticsChartCard({ chart, trendData, onRemove, onExpand, displayedYea
           mdas={mdas}
           budgetData={budgetData}
           totals={totals}
-          height={260}
+          height={270}
         />
       </div>
 
       <div className="mt-4 pt-4 border-t border-slate-50 flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-        <span>Analysis Ready</span>
-        <span className="flex items-center gap-1"><Activity size={12} className="text-teal-500" /> Live Workspace</span>
+        <span>Interactive Chart</span>
+        <span className="flex items-center gap-1"><Activity size={12} className="text-teal-500" /> Live Data</span>
       </div>
     </div>
   );
