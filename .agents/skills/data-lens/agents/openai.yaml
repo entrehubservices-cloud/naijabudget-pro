@@ -1,0 +1,7 @@
+interface:
+  display_name: "Data Lens"
+  short_description: "把多源资料变成有证据、有边界、可行动的分析结果"
+  default_prompt: "使用 $data-lens 分析这些资料：先确认范围和分析单位，再找关键事实、跨来源关系、反例与其他解释，最后给我一份读者能直接理解的报告和一个最优先行动。"
+
+policy:
+  allow_implicit_invocation: true
