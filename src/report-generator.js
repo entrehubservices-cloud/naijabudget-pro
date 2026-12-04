@@ -156,7 +156,7 @@ const buildSvgPieChart = (title, items) => {
 
 const buildSvgTrendChart = (title, years, trendData) => {
   if (!years || years.length === 0) {
-    return `<div class="chart-card"><h3>${escapeHtml(title)}</h3><p class="empty">Select a year range in the app to include multi-year trends.</p></div>`;
+    return `<div class="chart-card"><h3>${escapeHtml(title)}</h3><p class="empty">Select a year range to include multi-year trends.</p></div>`;
   }
   const rows = years.map(y => ({
     year: String(y),
@@ -228,6 +228,9 @@ const buildSvgMdaChart = (title, mdas) => {
 };
 
 export const buildDownloadableHtmlReport = ({
+  reportType = "full", // "full" | "advocacy" | "analysis"
+  orgName = "",
+  orgLogo = "",
   state,
   year,
   user,
@@ -246,6 +249,13 @@ export const buildDownloadableHtmlReport = ({
   const appTot = totals.approved;
   const capexPct = appTot.totalExpenditure > 0 ? Math.round((app.capitalExpenditure / appTot.totalExpenditure) * 100) : 0;
   const recPct = appTot.totalExpenditure > 0 ? Math.round((appTot.recurrentExpenditure / appTot.totalExpenditure) * 100) : 0;
+
+  const titleByType = {
+    full: `${stateLabel} Full Budget Report (${yearLabel})`,
+    advocacy: `${stateLabel} Advocacy Brief (${yearLabel})`,
+    analysis: `${stateLabel} Data Analysis Report (${yearLabel})`
+  };
+  const reportTitle = titleByType[reportType] || titleByType.full;
 
   const revenuePie = buildSvgPieChart("Where the State's Money Comes From", [
     { name: "Federal Share", value: app.faac || 0 },
@@ -283,19 +293,85 @@ export const buildDownloadableHtmlReport = ({
     `;
   }).join("");
 
+  const includeObjective = reportType === "full" || reportType === "analysis";
+  const includeAdvocacy = reportType === "full" || reportType === "advocacy";
+  const includeTable = (reportType === "full" || reportType === "analysis") && mdas.length > 0;
+
+  let sectionNum = 1;
+  const sectionsHtml = [];
+
+  if (includeObjective) {
+    sectionsHtml.push(`
+      <div class="section">
+        <h2 class="section-title">${sectionNum++}. Clear Budget Overview</h2>
+        <div class="story-box">${formatParagraphs(objectiveText)}</div>
+      </div>
+    `);
+  }
+
+  if (includeAdvocacy) {
+    sectionsHtml.push(`
+      <div class="section">
+        <h2 class="section-title">${sectionNum++}. Citizen & Policy Advocacy Brief</h2>
+        <div class="story-box advocacy">${formatParagraphs(advocacyText)}</div>
+      </div>
+    `);
+  }
+
+  sectionsHtml.push(`
+    <div class="section">
+      <h2 class="section-title">${sectionNum++}. Visual Charts</h2>
+      <div class="chart-grid">
+        ${revenuePie}
+        ${spendingPie}
+        ${trendChart}
+        ${mdaChart}
+      </div>
+    </div>
+  `);
+
+  if (includeTable) {
+    sectionsHtml.push(`
+      <div class="section">
+        <h2 class="section-title">${sectionNum++}. Ministry & Agency Summary Table</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Ministry / Agency</th>
+              <th class="num">Approved Budget</th>
+              <th class="num">Money Released</th>
+              <th class="num">Released %</th>
+            </tr>
+          </thead>
+          <tbody>${mdaRows}</tbody>
+        </table>
+      </div>
+    `);
+  }
+
+  const brandHeaderHtml = (orgLogo || orgName)
+    ? `<div class="brand-row">
+        ${orgLogo ? `<img src="${orgLogo}" alt="Organization Logo" class="org-logo" />` : ""}
+        ${orgName ? `<span class="org-name">${escapeHtml(orgName)}</span>` : ""}
+      </div>`
+    : "";
+
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>NaijaBudget Pro Report: ${escapeHtml(stateLabel)} (${escapeHtml(yearLabel)})</title>
+<title>${escapeHtml(reportTitle)}</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; line-height: 1.65; }
   .page { max-width: 980px; margin: 32px auto; background: #ffffff; border-radius: 24px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 20px 50px -15px rgba(15,23,42,0.08); }
-  .hero { background: linear-gradient(135deg, #0f172a 0%, #134e4a 100%); color: #ffffff; padding: 36px 40px; display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
-  .hero h1 { margin: 0 0 6px 0; font-size: 28px; font-weight: 900; letter-spacing: -0.02em; }
-  .hero p { margin: 0; color: #cbd5e1; font-size: 14px; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #134e4a 100%); color: #ffffff; padding: 34px 40px; display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
+  .brand-row { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .org-logo { height: 46px; max-width: 160px; object-fit: contain; background: #ffffff; padding: 6px 10px; border-radius: 10px; }
+  .org-name { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #5eead4; }
+  .hero h1 { margin: 0 0 6px 0; font-size: 26px; font-weight: 900; letter-spacing: -0.02em; }
+  .hero p { margin: 0; color: #cbd5e1; font-size: 13px; }
   .print-btn { background: #14b8a6; color: #0f172a; border: none; padding: 11px 20px; border-radius: 12px; font-weight: 800; font-size: 13px; cursor: pointer; }
   .print-btn:hover { background: #2dd4bf; }
   .content { padding: 36px 40px; }
@@ -305,12 +381,13 @@ export const buildDownloadableHtmlReport = ({
   .kpi .val { font-size: 20px; font-weight: 900; color: #0f172a; }
   .kpi .sub { font-size: 12px; color: #64748b; margin-top: 4px; }
   .section { margin-bottom: 34px; }
+  .section:last-child { margin-bottom: 0; }
   .section-title { font-size: 18px; font-weight: 900; color: #0f172a; margin: 0 0 12px 0; padding-bottom: 8px; border-bottom: 2px solid #f1f5f9; }
   .story-box { background: #f8fafc; border-left: 4px solid #0d9488; padding: 20px 24px; border-radius: 0 16px 16px 0; font-size: 15px; color: #1e293b; }
   .story-box.advocacy { border-left-color: #4f46e5; background: #eef2ff55; }
   .story-box p { margin: 0 0 14px 0; }
   .story-box p:last-child { margin-bottom: 0; }
-  .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px; margin-bottom: 32px; }
+  .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px; }
   .chart-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 20px; break-inside: avoid; }
   .chart-card h3 { margin: 0 0 12px 0; font-size: 14px; font-weight: 800; color: #1e293b; }
   .empty { font-size: 13px; color: #94a3b8; font-style: italic; }
@@ -324,7 +401,6 @@ export const buildDownloadableHtmlReport = ({
   th, td { padding: 11px 14px; border-bottom: 1px solid #e2e8f0; text-align: left; }
   th { background: #f8fafc; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; }
   td.num, th.num { text-align: right; }
-  .footer { text-align: center; padding: 20px; font-size: 12px; color: #94a3b8; border-top: 1px solid #f1f5f9; }
   @media print {
     body { background: #ffffff; }
     .page { margin: 0; border: none; box-shadow: none; }
@@ -336,8 +412,9 @@ export const buildDownloadableHtmlReport = ({
   <div class="page">
     <div class="hero">
       <div>
-        <h1>${escapeHtml(stateLabel)} Budget Report (${escapeHtml(yearLabel)})</h1>
-        <p>Prepared with NaijaBudget Pro${user?.name ? ` by ${escapeHtml(user.name)} (${escapeHtml(user.role || "Analyst")})` : ""} on ${escapeHtml(dateStr)}</p>
+        ${brandHeaderHtml}
+        <h1>${escapeHtml(reportTitle)}</h1>
+        <p>${user?.name ? `Prepared by ${escapeHtml(user.name)} (${escapeHtml(user.role || "Analyst")}) | ` : ""}${escapeHtml(dateStr)}</p>
       </div>
       <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
     </div>
@@ -366,45 +443,7 @@ export const buildDownloadableHtmlReport = ({
         </div>
       </div>
 
-      <div class="section">
-        <h2 class="section-title">1. Clear Budget Overview (Objective Data)</h2>
-        <div class="story-box">${formatParagraphs(objectiveText)}</div>
-      </div>
-
-      <div class="section">
-        <h2 class="section-title">2. Visual Charts</h2>
-        <div class="chart-grid">
-          ${revenuePie}
-          ${spendingPie}
-          ${trendChart}
-          ${mdaChart}
-        </div>
-      </div>
-
-      <div class="section">
-        <h2 class="section-title">3. Citizen & Policy Advocacy Brief</h2>
-        <div class="story-box advocacy">${formatParagraphs(advocacyText)}</div>
-      </div>
-
-      ${mdas.length > 0 ? `
-      <div class="section">
-        <h2 class="section-title">4. Ministry & Agency Summary Table</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Ministry / Agency</th>
-              <th class="num">Approved Budget</th>
-              <th class="num">Money Released</th>
-              <th class="num">Released %</th>
-            </tr>
-          </thead>
-          <tbody>${mdaRows}</tbody>
-        </table>
-      </div>` : ""}
-    </div>
-
-    <div class="footer">
-      Generated by NaijaBudget Pro. Plain-language public finance reporting for citizens, educators, health workers, students, and decision makers.
+      ${sectionsHtml.join("")}
     </div>
   </div>
 </body>
