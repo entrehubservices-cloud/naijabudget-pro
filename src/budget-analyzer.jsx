@@ -65,7 +65,6 @@ import {
   KADUNA_MDAS,
   INITIAL_BUDGET,
   INITIAL_ECO_CLASS,
-  SAMPLE_DATASETS,
   parseCurrency,
   formatCurrency,
   formatShortCurrency,
@@ -82,8 +81,8 @@ import {
 
 // --- CONFIG ---
 const ENV_GEMINI_KEY = import.meta.env?.VITE_GEMINI_API_KEY || "";
-const STORAGE_KEY = "naijabudget_pro_workspace_v2";
-const USER_STORAGE_KEY = "naijabudget_demo_user_v1";
+const STORAGE_KEY = "naijabudget_pro_workspace_v3";
+const USER_STORAGE_KEY = "naijabudget_user_v2";
 const BRAND_STORAGE_KEY = "naijabudget_org_brand_v1";
 
 // --- DIRECT SLICE LABEL FOR PIE CHARTS ---
@@ -110,27 +109,20 @@ const renderPieLabel = ({ cx, cy, midAngle, outerRadius, name, percent }) => {
   );
 };
 
-// --- DUMMY SIGN-IN SCREEN (DEMO READY) ---
+// --- SIGN-IN SCREEN ---
 function SignInScreen({ onSignIn }) {
-  const [name, setName] = useState('Amina Bello');
-  const [email, setEmail] = useState('amina.bello@budgetwatch.ng');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [role, setRole] = useState('Budget & Policy Analyst');
-  const [password, setPassword] = useState('demo1234');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = (e) => {
     e.preventDefault();
     onSignIn({
-      name: name.trim() || 'Demo User',
-      email: email.trim() || 'demo@naijabudget.ng',
+      name: name.trim() || 'User',
+      email: email.trim(),
       role: role || 'Policy Analyst',
-      signedInAt: new Date().toISOString()
-    });
-  };
-
-  const quickDemoLogin = (preset) => {
-    onSignIn({
-      ...preset,
       signedInAt: new Date().toISOString()
     });
   };
@@ -177,38 +169,12 @@ function SignInScreen({ onSignIn }) {
         <div className="p-8 md:p-12 flex flex-col justify-center">
           <div className="mb-6">
             <span className="inline-block px-3 py-1 rounded-full bg-teal-50 text-teal-700 text-[11px] font-black uppercase tracking-wider border border-teal-200 mb-3">
-              Client Demo Sign In
+              Workspace Sign In
             </span>
-            <h3 className="text-2xl font-black text-slate-900">Welcome back</h3>
+            <h3 className="text-2xl font-black text-slate-900">Sign in to your account</h3>
             <p className="text-sm text-slate-500 mt-1">
-              Sign in with a demo profile or enter your details to personalize your reports.
+              Enter your details below to open your state budget workspace.
             </p>
-          </div>
-
-          {/* ONE-CLICK DEMO ROLES */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-6">
-            <button
-              type="button"
-              onClick={() => quickDemoLogin({ name: 'Dr. Ibrahim Musa', email: 'ibrahim.musa@state.gov.ng', role: 'Commissioner of Finance' })}
-              className="p-3 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 text-left transition-all group"
-            >
-              <p className="text-xs font-black text-slate-800 group-hover:text-teal-800">State Official Demo</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Dr. Ibrahim Musa</p>
-            </button>
-            <button
-              type="button"
-              onClick={() => quickDemoLogin({ name: 'Chidinma Okafor', email: 'chidinma@civicwatch.ng', role: 'Civil Society Analyst' })}
-              className="p-3 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-left transition-all group"
-            >
-              <p className="text-xs font-black text-slate-800 group-hover:text-indigo-800">Civic Analyst Demo</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Chidinma Okafor</p>
-            </button>
-          </div>
-
-          <div className="relative flex items-center justify-center mb-6">
-            <div className="border-t border-slate-200 w-full"></div>
-            <span className="bg-white px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 shrink-0">or customize profile</span>
-            <div className="border-t border-slate-200 w-full"></div>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -218,7 +184,7 @@ function SignInScreen({ onSignIn }) {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Enter your name"
+                placeholder="Enter your full name"
                 className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
                 required
               />
@@ -253,13 +219,15 @@ function SignInScreen({ onSignIn }) {
             </div>
 
             <div>
-              <label className="text-xs font-bold text-slate-600 block mb-1.5">Password (Demo Mode)</label>
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">Password</label>
               <div className="relative">
                 <input
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
                   className="w-full pl-4 pr-11 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 outline-none text-sm font-medium"
+                  required
                 />
                 <button
                   type="button"
@@ -276,7 +244,7 @@ function SignInScreen({ onSignIn }) {
               type="submit"
               className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-sm shadow-lg transition-all flex items-center justify-center gap-2 mt-2"
             >
-              <span>Enter Workspace</span>
+              <span>Sign In</span>
               <ArrowRight size={16} className="text-teal-400" />
             </button>
           </form>
@@ -686,23 +654,6 @@ export default function BudgetAnalyzerApp() {
   const notify = (msg) => {
     setStatusToast(msg);
     setTimeout(() => setStatusToast(''), 3200);
-  };
-
-  const loadSampleDataset = (key) => {
-    const sample = SAMPLE_DATASETS[key];
-    if (!sample) return;
-    setActiveState(sample.activeState);
-    setActiveYear(sample.activeYear);
-    setManualStateBudget(sample.manualStateBudget);
-    setTrendStartYear(sample.trendStartYear);
-    setTrendEndYear(sample.trendEndYear);
-    setBudgetData(JSON.parse(JSON.stringify(sample.budgetData)));
-    setTrendData(JSON.parse(JSON.stringify(sample.trendData)));
-    setMdas(JSON.parse(JSON.stringify(sample.mdas)));
-    setAnalyticsCharts(JSON.parse(JSON.stringify(sample.analyticsCharts)));
-    setObjectiveStory('');
-    setAdvocacyStory('');
-    notify(`Loaded ${sample.activeState} State (${sample.activeYear}) demo data`);
   };
 
   const resetWorkspace = () => {
@@ -1353,21 +1304,6 @@ export default function BudgetAnalyzerApp() {
               </div>
             </div>
 
-            <div className="hidden xl:flex items-center gap-1.5">
-              <button
-                onClick={() => loadSampleDataset('kaduna_2025')}
-                className="text-xs font-bold px-3 py-2 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 transition-colors"
-              >
-                Kaduna Demo
-              </button>
-              <button
-                onClick={() => loadSampleDataset('lagos_2025')}
-                className="text-xs font-bold px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
-              >
-                Lagos Demo
-              </button>
-            </div>
-
             {/* USER PROFILE BADGE */}
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
               <div className="w-9 h-9 rounded-xl bg-slate-900 text-teal-400 font-black text-xs flex items-center justify-center">
@@ -1399,26 +1335,14 @@ export default function BudgetAnalyzerApp() {
             Welcome, {user.name.split(' ')[0]}
           </h2>
           <p className="text-slate-500 max-w-lg text-center text-base mb-8 leading-relaxed">
-            Choose a <span className="font-bold text-slate-700">State</span> and <span className="font-bold text-slate-700">Year</span> at the top to start from a blank sheet, or load a ready-made sample below for your client walkthrough.
+            Choose a <span className="font-bold text-slate-700">State</span> and <span className="font-bold text-slate-700">Year</span> at the top to begin entering live budget data, or import a saved workspace file below.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
-              onClick={() => loadSampleDataset('kaduna_2025')}
+              onClick={() => fileInputRef.current?.click()}
               className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-bold text-sm shadow-lg transition-all flex items-center gap-2"
             >
-              <Sparkles size={16} className="text-teal-400" /> Open Kaduna State 2025 Demo
-            </button>
-            <button
-              onClick={() => loadSampleDataset('lagos_2025')}
-              className="px-6 py-3.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-2xl font-bold text-sm shadow-sm transition-all flex items-center gap-2"
-            >
-              <BarChart3 size={16} className="text-indigo-600" /> Open Lagos State 2025 Demo
-            </button>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded-2xl font-bold text-sm shadow-sm transition-all flex items-center gap-2"
-            >
-              <Upload size={16} /> Import Saved File
+              <Upload size={16} className="text-teal-400" /> Import Saved File
             </button>
           </div>
         </div>
