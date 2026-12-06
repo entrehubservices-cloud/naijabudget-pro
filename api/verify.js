@@ -5,6 +5,12 @@
 // Compiled from State Appropriation Laws, State Budget Offices, and BudgIT State of States reports
 const PUBLISHED_STATE_BUDGETS = {
   "Kaduna": {
+    "2026": {
+      source: "Kaduna State 2026 Approved Appropriation Law (Budget of Consolidation of Transformation for Inclusive Development)",
+      totalBudget: 985915136575,
+      capitalExpenditure: 698900000000,
+      recurrentExpenditure: 287000000000
+    },
     "2025": {
       source: "Kaduna State 2025 Approved Appropriation Law & BudgIT Review",
       totalBudget: 790439000000,
