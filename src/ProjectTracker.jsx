@@ -273,11 +273,11 @@ export default function ProjectTracker() {
   const [inspectingSite, setInspectingSite] = useState(false);
   const [inspectedSite, setInspectedSite] = useState(null);
 
-  // Navigation & drill-down state
-  const [activeState, setActiveState] = useState('Kaduna');
+  // Navigation & drill-down state (no default state: user chooses explicitly)
+  const [activeState, setActiveState] = useState('');
   const [activeLga, setActiveLga] = useState('');
   const [activeWard, setActiveWard] = useState('');
-  const [lgaList, setLgaList] = useState(KADUNA_LGAS);
+  const [lgaList, setLgaList] = useState([]);
   const [wardList, setWardList] = useState([]);
   const [loadingGeo, setLoadingGeo] = useState('');
 
@@ -296,7 +296,7 @@ export default function ProjectTracker() {
   const [waybackReleases, setWaybackReleases] = useState(DEFAULT_WAYBACK_RELEASES);
   const [waybackReleaseId, setWaybackReleaseId] = useState('32337');
   const [showGrid3Layer, setShowGrid3Layer] = useState({ schools: false, health: false, water: false });
-  const [cursorCoords, setCursorCoords] = useState({ lat: 10.5105, lng: 7.4165, zoom: 8, pitch: 55 });
+  const [cursorCoords, setCursorCoords] = useState({ lat: 9.082, lng: 8.6753, zoom: 5.5, pitch: 35 });
   const [buildingCount, setBuildingCount] = useState(0);
 
   // Modals & nearby check
@@ -309,14 +309,14 @@ export default function ProjectTracker() {
   const [draft, setDraft] = useState({
     title: '',
     sector: 'Education',
-    state: 'Kaduna',
+    state: '',
     lga: '',
     ward: '',
-    lat: 10.5105,
-    lng: 7.4165,
-    mda: 'Ministry of Education',
+    lat: 9.082,
+    lng: 8.6753,
+    mda: '',
     contractor: '',
-    budgetYear: 2026,
+    budgetYear: '',
     approved: 0,
     released: 0,
     expectedEnd: '',
@@ -407,10 +407,10 @@ export default function ProjectTracker() {
     const map = new maplibregl.Map({
       container: mainContainerRef.current,
       style: initialStyle,
-      center: [7.4165, 10.5105],
-      zoom: 8,
-      pitch: 50,
-      bearing: -15,
+      center: [8.6753, 9.082],
+      zoom: 5.4,
+      pitch: 35,
+      bearing: 0,
       maxZoom: 20.5,
       antialias: true
     });
@@ -746,9 +746,10 @@ export default function ProjectTracker() {
     // 2. Try Nominatim Nigeria
     if (lat === null) {
       try {
-        const qWithState = locQuery.toLowerCase().includes(activeState.toLowerCase())
-          ? locQuery
-          : `${locQuery}, ${activeState}, Nigeria`;
+        const qWithState =
+          activeState && !locQuery.toLowerCase().includes(activeState.toLowerCase())
+            ? `${locQuery}, ${activeState}, Nigeria`
+            : `${locQuery}, Nigeria`;
         const res = await fetch(
           `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(qWithState)}&format=json&countrycodes=ng&limit=1`
         );
@@ -1511,6 +1512,7 @@ export default function ProjectTracker() {
                 hudMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
               }`}
             >
+              <option value="">Choose State (All Nigeria)</option>
               {STATES.map((s) => (
                 <option key={s} value={s}>{s} State</option>
               ))}
@@ -1530,7 +1532,7 @@ export default function ProjectTracker() {
                 hudMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
               }`}
             >
-              <option value="">All LGAs in {activeState}</option>
+              <option value="">{activeState ? `All LGAs in ${activeState}` : 'Select a State first'}</option>
               {lgaList.map((l) => (
                 <option key={l} value={l}>{l}</option>
               ))}
@@ -2134,8 +2136,10 @@ export default function ProjectTracker() {
                   <select
                     value={draft.state}
                     onChange={(e) => setDraft({ ...draft, state: e.target.value })}
+                    required
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none"
                   >
+                    <option value="" disabled>Choose State</option>
                     {STATES.map((s) => (
                       <option key={s} value={s}>{s}</option>
                     ))}

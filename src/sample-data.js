@@ -1,4 +1,4 @@
-// Constants, Nigerian State / Kaduna NCOA structures, and safe formatting helpers for NaijaBudget Pro
+// Constants, All-State Nigerian NCOA Sector Templates, and safe formatting helpers for NaijaBudget Pro
 
 export const CHART_PALETTE = [
   "#0d9488", // teal-600
@@ -73,7 +73,148 @@ export const REPORTING_PERIODS = [
   { id: "Q4", label: "Q4 / Full Year (Jan - Dec)", proRataPct: 100 }
 ];
 
-// Official Kaduna State MDAs including Education Sector NCOA sub-agencies (Sector 0517)
+// Official Nigerian National Chart of Accounts (NCOA) 4 Broad Sectors
+export const NCOA_SECTORS = [
+  { id: "01", name: "Administrative Sector", color: "#475569" },
+  { id: "02", name: "Economic Sector", color: "#4f46e5" },
+  { id: "03", name: "Law and Justice Sector", color: "#f59e0b" },
+  { id: "05", name: "Social Sector", color: "#0d9488" }
+];
+
+// Universal Nigerian State NCOA MDA baseline (applies to every state, customized with state-peculiar agencies below)
+const UNIVERSAL_STATE_NCOA_MDAS = (state) => [
+  // 01 Administrative Sector
+  { code: "011100100100", sector: "01", name: "Government House / Office of the Governor" },
+  { code: "011200300100", sector: "01", name: `${state} State House of Assembly` },
+  { code: "012300100100", sector: "01", name: "Ministry of Information & Communication" },
+  { code: "012400100100", sector: "01", name: "Ministry of Internal Security & Home Affairs" },
+  { code: "012500100100", sector: "01", name: "Office of the Head of Civil Service" },
+  // 02 Economic Sector
+  { code: "021500100100", sector: "02", name: "Ministry of Agriculture & Food Security" },
+  { code: "022000100100", sector: "02", name: "Ministry of Finance" },
+  { code: "022000800100", sector: "02", name: `${state} Internal Revenue Service (IRS)` },
+  { code: "022200100100", sector: "02", name: "Ministry of Commerce, Industry & Investment" },
+  { code: "023400100100", sector: "02", name: "Ministry of Public Works & Infrastructure" },
+  { code: "023800100100", sector: "02", name: "Ministry of Budget & Economic Planning" },
+  { code: "025200100100", sector: "02", name: "Ministry of Water Resources" },
+  { code: "025300100100", sector: "02", name: "Ministry of Housing & Urban Development" },
+  // 03 Law and Justice Sector
+  { code: "031800100100", sector: "03", name: `${state} State Judiciary (High Court & Courts)` },
+  { code: "032600100100", sector: "03", name: "Ministry of Justice / Attorney General" },
+  // 05 Social Sector
+  { code: "051300100100", sector: "05", name: "Ministry of Youth & Sports Development" },
+  { code: "051400100100", sector: "05", name: "Ministry of Women Affairs & Social Development" },
+  { code: "051700100100", sector: "05", name: "Ministry of Education" },
+  { code: "051700300100", sector: "05", name: `${state} Universal Basic Education Board (SUBEB)` },
+  { code: "052100100100", sector: "05", name: "Ministry of Health" },
+  { code: "052100300100", sector: "05", name: `${state} Primary Health Care Development Agency` },
+  { code: "053500100100", sector: "05", name: "Ministry of Environment & Natural Resources" },
+  { code: "055100100100", sector: "05", name: "Ministry for Local Government & Chieftaincy Affairs" }
+];
+
+// State-peculiar NCOA agencies for states with distinct institutional structures
+const STATE_PECULIAR_NCOA_OVERRIDES = {
+  Kaduna: [
+    { code: "011100100100", sector: "01", name: "Government House" },
+    { code: "011200300100", sector: "01", name: "Kaduna State House of Assembly" },
+    { code: "012400100100", sector: "01", name: "Ministry of Internal Security & Home Affairs" },
+    { code: "016100100100", sector: "01", name: "Secretary to the State Government (SSG)" },
+    { code: "021500100100", sector: "02", name: "Ministry of Agriculture" },
+    { code: "022000100100", sector: "02", name: "Ministry of Finance" },
+    { code: "022000800100", sector: "02", name: "Kaduna State Internal Revenue Service (KADIRS)" },
+    { code: "022200100100", sector: "02", name: "Ministry of Business, Innovation & Technology" },
+    { code: "023400100100", sector: "02", name: "Ministry of Public Works & Infrastructure" },
+    { code: "023800100100", sector: "02", name: "Planning and Budget Commission (PBC)" },
+    { code: "025210200100", sector: "02", name: "Kaduna State Water Corporation (KADSWAC)" },
+    { code: "025300100100", sector: "02", name: "Ministry of Housing & Urban Development" },
+    { code: "031800100100", sector: "03", name: "Kaduna State Judiciary (High Court & Sharia Court)" },
+    { code: "032600100100", sector: "03", name: "Ministry of Justice / Attorney General" },
+    { code: "051400100100", sector: "05", name: "Ministry of Human Services & Social Development" },
+    { code: "051700100100", sector: "05", name: "Ministry of Education" },
+    { code: "051700300100", sector: "05", name: "Kaduna State Universal Basic Education Board (KADSUBEB)" },
+    { code: "051702100100", sector: "05", name: "Kaduna State University (KASU)" },
+    { code: "051701800100", sector: "05", name: "Nuhu Bamalli Polytechnic, Zaria" },
+    { code: "051701900100", sector: "05", name: "College of Education, Gidan Waya" },
+    { code: "051701000100", sector: "05", name: "Kaduna State Schools Quality Assurance Authority (KSSQAA)" },
+    { code: "052100100100", sector: "05", name: "Ministry of Health" },
+    { code: "052100300100", sector: "05", name: "Kaduna State Primary Health Care Board (KSPHCB)" },
+    { code: "053500100100", sector: "05", name: "Ministry of Environment & Natural Resources" },
+    { code: "053900100100", sector: "05", name: "Ministry of Sports Development" },
+    { code: "055100100100", sector: "05", name: "Ministry for Local Government Affairs" }
+  ],
+  Lagos: [
+    { code: "011100100100", sector: "01", name: "Office of the Governor / Cabinet Office" },
+    { code: "011200300100", sector: "01", name: "Lagos State House of Assembly" },
+    { code: "012300100100", sector: "01", name: "Ministry of Information & Strategy" },
+    { code: "021500100100", sector: "02", name: "Ministry of Agriculture & Food Systems" },
+    { code: "022000100100", sector: "02", name: "Ministry of Finance" },
+    { code: "022000800100", sector: "02", name: "Lagos Internal Revenue Service (LIRS)" },
+    { code: "022900100100", sector: "02", name: "Ministry of Transportation & LAMATA" },
+    { code: "023400100100", sector: "02", name: "Ministry of Works & Infrastructure" },
+    { code: "023800100100", sector: "02", name: "Ministry of Economic Planning & Budget (MEPB)" },
+    { code: "025300100100", sector: "02", name: "Ministry of Physical Planning, Housing & Waterfront" },
+    { code: "031800100100", sector: "03", name: "Lagos State Judiciary" },
+    { code: "032600100100", sector: "03", name: "Ministry of Justice" },
+    { code: "051700100100", sector: "05", name: "Ministry of Basic & Secondary Education" },
+    { code: "051700300100", sector: "05", name: "Lagos State Universal Basic Education Board (LASUBEB)" },
+    { code: "051702100100", sector: "05", name: "Lagos State University (LASU) & Tertiary Education" },
+    { code: "052100100100", sector: "05", name: "Ministry of Health & LASUTH" },
+    { code: "053500100100", sector: "05", name: "Ministry of Environment & Water Resources (LAWMA)" },
+    { code: "051400100100", sector: "05", name: "Ministry of Youth, Sports & Social Development" }
+  ],
+  FCT: [
+    { code: "011100100100", sector: "01", name: "Office of the Honourable Minister (FCTA)" },
+    { code: "012500100100", sector: "01", name: "Area Council Services Secretariat" },
+    { code: "021500100100", sector: "02", name: "Agriculture & Rural Development Secretariat" },
+    { code: "022000800100", sector: "02", name: "FCT Internal Revenue Service (FCT-IRS)" },
+    { code: "022900100100", sector: "02", name: "Transportation Secretariat" },
+    { code: "023400100100", sector: "02", name: "Federal Capital Development Authority (FCDA)" },
+    { code: "023800100100", sector: "02", name: "Economic Planning, Revenue Generation & PPP Secretariat" },
+    { code: "032600100100", sector: "03", name: "Legal Services Secretariat & FCT Courts" },
+    { code: "051700100100", sector: "05", name: "Education Secretariat & FCT-UBEB" },
+    { code: "052100100100", sector: "05", name: "Health & Human Services Secretariat" },
+    { code: "051400100100", sector: "05", name: "Social Development Secretariat & Women Affairs" },
+    { code: "053500100100", sector: "05", name: "Abuja Environmental Protection Board (AEPB)" }
+  ],
+  Kano: [
+    { code: "011100100100", sector: "01", name: "Government House & SSG" },
+    { code: "011200300100", sector: "01", name: "Kano State House of Assembly" },
+    { code: "021500100100", sector: "02", name: "Ministry of Agriculture & Natural Resources" },
+    { code: "022000100100", sector: "02", name: "Ministry of Finance & Kano IRS (KIRS)" },
+    { code: "023400100100", sector: "02", name: "Ministry of Works & Infrastructure (KNUPDA)" },
+    { code: "023800100100", sector: "02", name: "Ministry of Planning & Budget" },
+    { code: "025200100100", sector: "02", name: "Ministry of Water Resources" },
+    { code: "032600100100", sector: "03", name: "Ministry of Justice & Judiciary" },
+    { code: "051700100100", sector: "05", name: "Ministry of Education & KSUBEB" },
+    { code: "051702100100", sector: "05", name: "Ministry of Higher Education (ADUSTECH / YUMSUK)" },
+    { code: "052100100100", sector: "05", name: "Ministry of Health & Primary Health Care" },
+    { code: "053500100100", sector: "05", name: "Ministry of Environment & Climate Change" }
+  ],
+  Rivers: [
+    { code: "011100100100", sector: "01", name: "Government House & SSG" },
+    { code: "011200300100", sector: "01", name: "Rivers State House of Assembly" },
+    { code: "021500100100", sector: "02", name: "Ministry of Agriculture" },
+    { code: "022000100100", sector: "02", name: "Ministry of Finance & Rivers IRS (RIRS)" },
+    { code: "023400100100", sector: "02", name: "Ministry of Works & Special Projects" },
+    { code: "023800100100", sector: "02", name: "Ministry of Budget & Economic Planning" },
+    { code: "025300100100", sector: "02", name: "Ministry of Housing & Urban Development" },
+    { code: "032600100100", sector: "03", name: "Ministry of Justice & Rivers Judiciary" },
+    { code: "051700100100", sector: "05", name: "Ministry of Education, RSSUBEB & RSU" },
+    { code: "052100100100", sector: "05", name: "Ministry of Health & RSPHCMB" },
+    { code: "053500100100", sector: "05", name: "Ministry of Environment" },
+    { code: "051400100100", sector: "05", name: "Ministry of Social Welfare, Women & Youth" }
+  ]
+};
+
+export const getStateNcoaMdas = (stateName) => {
+  if (!stateName) return [];
+  if (STATE_PECULIAR_NCOA_OVERRIDES[stateName]) {
+    return STATE_PECULIAR_NCOA_OVERRIDES[stateName];
+  }
+  return UNIVERSAL_STATE_NCOA_MDAS(stateName);
+};
+
+// Preserved export for BudgetAnalyzerApp MDA dropdown compatibility
 export const KADUNA_MDAS = [
   "Ministry of Education (051700100100)",
   "Kaduna State Universal Basic Education Board - KADSUBEB (051700300100)",
@@ -81,9 +222,6 @@ export const KADUNA_MDAS = [
   "Nuhu Bamalli Polytechnic, Zaria (051701800100)",
   "College of Education, Gidan Waya (051701900100)",
   "Kaduna State Schools Quality Assurance Authority - KSSQAA (051701000100)",
-  "Kaduna State Teachers Service Board - TSB (051705400100)",
-  "Kaduna State Scholarship and Loans Board (051705600100)",
-  "Kaduna State Library Board (051700800100)",
   "Ministry of Health (052100100100)",
   "Ministry of Public Works and Infrastructure (023400100100)",
   "Ministry of Agriculture (021500100100)",
@@ -98,18 +236,6 @@ export const KADUNA_MDAS = [
   "Ministry of Internal Security and Home Affairs (012400100100)",
   "Ministry of Sports Development (053900100100)",
   "Ministry of Youth Development (051300100100)"
-];
-
-export const EDUCATION_NCOA_MDAS = [
-  { code: "051700100100", name: "Ministry of Education (HQ & Secondary Schools)" },
-  { code: "051700300100", name: "Kaduna State Universal Basic Education Board (KADSUBEB)" },
-  { code: "051702100100", name: "Kaduna State University (KASU)" },
-  { code: "051701800100", name: "Nuhu Bamalli Polytechnic, Zaria" },
-  { code: "051701900100", name: "College of Education, Gidan Waya" },
-  { code: "051701000100", name: "Kaduna State Schools Quality Assurance Authority (KSSQAA)" },
-  { code: "051705400100", name: "Kaduna State Teachers Service Board (TSB)" },
-  { code: "051705600100", name: "Kaduna State Scholarship and Loans Board" },
-  { code: "051700800100", name: "Kaduna State Library Board" }
 ];
 
 export const INITIAL_BUDGET = {
@@ -168,10 +294,8 @@ export const calculateBudgetTotals = (data) => {
   const recurrentRevenue = (data.faac || 0) + (data.igr || 0);
   const recurrentExpenditure = (data.personnel || 0) + (data.otherNonDebt || 0) + (data.debtService || 0);
   const otherReceipts = (data.aidsAndGrants || 0) + (data.cdfReceipts || 0);
-
   const totalRevenue = (data.openingBalance || 0) + recurrentRevenue + otherReceipts;
   const totalExpenditure = recurrentExpenditure + (data.capitalExpenditure || 0);
-
   return {
     recurrentRevenue,
     recurrentExpenditure,

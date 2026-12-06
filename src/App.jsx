@@ -71,7 +71,7 @@ export default function App() {
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <FileSpreadsheet size={14} /> Quarterly BPR (NCOA)
+              <FileSpreadsheet size={14} /> Quarterly Execution (NCOA)
             </button>
             <button
               type="button"
@@ -82,7 +82,7 @@ export default function App() {
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <Satellite size={14} /> Eagle Eye Project Watch
+              <Satellite size={14} /> Eagle Eye 3D Watch
             </button>
           </div>
           <span className="hidden md:inline-block text-[11px] font-semibold text-slate-400 shrink-0">
