@@ -1281,7 +1281,7 @@ export default function BudgetAnalyzerApp() {
                   onChange={(e) => setActiveState(e.target.value)}
                   className="bg-transparent font-bold text-slate-700 outline-none appearance-none pr-6 cursor-pointer text-sm"
                 >
-                  <option value="" disabled>Choose State</option>
+                  <option value="" disabled>Select State</option>
                   {STATES.map(s => <option key={s} value={s}>{s} State</option>)}
                 </select>
                 <ChevronDown size={14} className="absolute right-2.5 text-slate-400 pointer-events-none" />
@@ -1293,7 +1293,7 @@ export default function BudgetAnalyzerApp() {
                   onChange={(e) => setActiveYear(e.target.value)}
                   className="bg-transparent font-bold text-slate-700 outline-none appearance-none pr-6 cursor-pointer text-sm"
                 >
-                  <option value="" disabled>Year</option>
+                  <option value="" disabled>Select Year</option>
                   {FISCAL_YEARS.map(y => <option key={y} value={y}>{y}</option>)}
                 </select>
                 <ChevronDown size={14} className="absolute right-2.5 text-slate-400 pointer-events-none" />

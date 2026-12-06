@@ -7,9 +7,31 @@ import QuarterlyBPR from './QuarterlyBPR';
 const ProjectTracker = lazy(() => import('./ProjectTracker'));
 
 const USER_STORAGE_KEY = 'naijabudget_user_v2';
+const WORKSPACE_STORAGE_KEY = 'naijabudget_pro_workspace_v3';
+
+// Ensure fresh sessions always start with "Select State" and "Select Year" rather than restoring an old default
+function clearSavedDefaultSelection() {
+  try {
+    if (sessionStorage.getItem('nbp_selection_cleared_v1')) return;
+    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && (parsed.activeState || parsed.activeYear)) {
+        parsed.activeState = '';
+        parsed.activeYear = '';
+        localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(parsed));
+      }
+    }
+    sessionStorage.setItem('nbp_selection_cleared_v1', '1');
+  } catch {
+    // ignore
+  }
+}
+
+clearSavedDefaultSelection();
 
 export default function App() {
-  const [activeSuite, setActiveSuite] = useState('analyzer'); // 'analyzer' | 'bpr' | 'eagle_eye'
+  const [activeSuite, setActiveSuite] = useState('analyzer');
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem(USER_STORAGE_KEY);
@@ -32,9 +54,24 @@ export default function App() {
     };
   }, []);
 
+  // Standardize header placeholder labels to "Select State" and "Select Year"
+  useEffect(() => {
+    if (!user || activeSuite !== 'analyzer') return;
+    const timer = setTimeout(() => {
+      document.querySelectorAll('header select option[value=""]').forEach((opt) => {
+        const txt = (opt.textContent || '').trim();
+        if (txt === 'Choose State') opt.textContent = 'Select State';
+        if (txt === 'Year') opt.textContent = 'Select Year';
+      });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [user, activeSuite]);
+
   const handleSignIn = (profile) => {
     try {
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(profile));
+      sessionStorage.removeItem('nbp_selection_cleared_v1');
+      clearSavedDefaultSelection();
     } catch {
       // ignore
     }
@@ -47,7 +84,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
-      {/* SUITE NAVIGATION BAR */}
       <nav className="bg-slate-950 text-white border-b border-slate-800 print:hidden">
         <div className="max-w-7xl mx-auto px-3 md:px-6 py-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-1.5 shrink-0">
@@ -91,7 +127,6 @@ export default function App() {
         </div>
       </nav>
 
-      {/* ACTIVE SUITE VIEW */}
       <div className="flex-1">
         {activeSuite === 'analyzer' && <BudgetAnalyzerApp />}
         {activeSuite === 'bpr' && <QuarterlyBPR />}
@@ -99,7 +134,7 @@ export default function App() {
           <Suspense
             fallback={
               <div className="min-h-[60vh] flex items-center justify-center bg-slate-950 text-teal-400 text-sm font-bold">
-                Loading Eagle Eye Satellite Map...
+                Loading Eagle Eye 3D Satellite Map...
               </div>
             }
           >

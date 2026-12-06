@@ -1512,7 +1512,7 @@ export default function ProjectTracker() {
                 hudMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
               }`}
             >
-              <option value="">Choose State (All Nigeria)</option>
+              <option value="">Select State</option>
               {STATES.map((s) => (
                 <option key={s} value={s}>{s} State</option>
               ))}
@@ -2139,7 +2139,7 @@ export default function ProjectTracker() {
                     required
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none"
                   >
-                    <option value="" disabled>Choose State</option>
+                    <option value="" disabled>Select State</option>
                     {STATES.map((s) => (
                       <option key={s} value={s}>{s}</option>
                     ))}

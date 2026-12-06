@@ -383,7 +383,7 @@ export default function QuarterlyBPR() {
               onChange={(e) => setStateName(e.target.value)}
               className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer"
             >
-              <option value="" disabled>Choose State</option>
+              <option value="" disabled>Select State</option>
               {STATES.map((s) => (
                 <option key={s} value={s}>{s} State</option>
               ))}
@@ -397,7 +397,7 @@ export default function QuarterlyBPR() {
               onChange={(e) => setFiscalYear(e.target.value)}
               className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer"
             >
-              <option value="" disabled>Choose Year</option>
+              <option value="" disabled>Select Year</option>
               {FISCAL_YEARS.map((y) => (
                 <option key={y} value={y}>{y}</option>
               ))}
