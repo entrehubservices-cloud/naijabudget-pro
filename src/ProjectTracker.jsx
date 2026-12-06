@@ -1,6 +1,4 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   Crosshair,
   Satellite,
@@ -284,7 +282,7 @@ export default function ProjectTracker() {
   // 3D Map & HUD state
   const [hudMode, setHudMode] = useState(true);
   const [is3D, setIs3D] = useState(true);
-  const [enableTerrain, setEnableTerrain] = useState(true);
+  const [enableTerrain, setEnableTerrain] = useState(false);
   const [show3DBuildings, setShow3DBuildings] = useState(true);
   const [orbiting, setOrbiting] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
@@ -399,11 +397,16 @@ export default function ProjectTracker() {
     };
   }, []);
 
-  // Initialize Main 3D MapLibre Map
+  // Initialize Main 3D MapLibre Map (using pre-built window.maplibregl to avoid Vite worker transpilation bugs)
   useEffect(() => {
     if (!mainContainerRef.current || mapRef.current) return;
+    const maplibregl = window.maplibregl;
+    if (!maplibregl) {
+      showToast('Map engine is still loading. Please refresh in a moment.');
+      return;
+    }
 
-    const initialStyle = buildRasterStyle(BASE_LAYERS.esri_sat.url, 19, true, true);
+    const initialStyle = buildRasterStyle(BASE_LAYERS.esri_sat.url, 19, true, false);
     const map = new maplibregl.Map({
       container: mainContainerRef.current,
       style: initialStyle,
@@ -420,6 +423,7 @@ export default function ProjectTracker() {
 
     map.on('load', () => {
       mapLoadedRef.current = true;
+      map.resize();
     });
 
     const syncBeforeCamera = () => {
@@ -488,7 +492,8 @@ export default function ProjectTracker() {
       return;
     }
 
-    if (!beforeContainerRef.current || !mapRef.current) return;
+    if (!beforeContainerRef.current || !mapRef.current || !window.maplibregl) return;
+    const maplibregl = window.maplibregl;
 
     const waybackUrl = `https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/${waybackReleaseId || '32337'}/{z}/{y}/{x}`;
     const main = mapRef.current;
@@ -809,9 +814,11 @@ export default function ProjectTracker() {
       const el = document.createElement('div');
       el.style.cssText =
         'width:22px;height:22px;border-radius:9999px;background:#f59e0b;border:3px solid #ffffff;box-shadow:0 0 0 6px rgba(245,158,11,0.38),0 4px 14px rgba(0,0,0,0.6);';
-      inspectMarkerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([lng, lat])
-        .addTo(map);
+      if (window.maplibregl) {
+        inspectMarkerRef.current = new window.maplibregl.Marker({ element: el })
+          .setLngLat([lng, lat])
+          .addTo(map);
+      }
     }
 
     setInspectedSite({
@@ -1083,8 +1090,10 @@ export default function ProjectTracker() {
         fetch3DBuildingsAt(p.lat, p.lng);
       });
 
-      const marker = new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map);
-      markersRef.current.push(marker);
+      if (window.maplibregl) {
+        const marker = new window.maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map);
+        markersRef.current.push(marker);
+      }
     });
   }, [projects, selectedId, is3D]);
 
