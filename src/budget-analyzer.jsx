@@ -2050,9 +2050,6 @@ export default function BudgetAnalyzerApp() {
                 <div className="p-2.5 bg-slate-800 rounded-xl"><Sparkles size={22} className="text-teal-400" /></div>
                 <div>
                   <h3 className="font-black text-lg leading-tight">Budget Report Assistant</h3>
-                  <p className="text-slate-400 text-xs font-semibold mt-0.5">
-                    Plain everyday English for citizens, teachers, doctors, and students
-                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-2">

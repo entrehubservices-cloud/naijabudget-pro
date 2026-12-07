@@ -54,17 +54,24 @@ export default function App() {
     };
   }, []);
 
-  // Standardize header placeholder labels to "Select State" and "Select Year"
   useEffect(() => {
-    if (!user || activeSuite !== 'analyzer') return;
-    const timer = setTimeout(() => {
-      document.querySelectorAll('header select option[value=""]').forEach((opt) => {
+    if (!user) return;
+    const syncUiText = () => {
+      document.querySelectorAll('select option[value=""]').forEach((opt) => {
         const txt = (opt.textContent || '').trim();
-        if (txt === 'Choose State') opt.textContent = 'Select State';
-        if (txt === 'Year') opt.textContent = 'Select Year';
+        if (txt === 'Choose State' || txt === 'Choose State (All Nigeria)') opt.textContent = 'Select State';
+        if (txt === 'Year' || txt === 'Choose Year') opt.textContent = 'Select Year';
       });
-    }, 60);
-    return () => clearTimeout(timer);
+      document.querySelectorAll('aside p').forEach((p) => {
+        if ((p.textContent || '').includes('Plain everyday English for citizens, teachers, doctors, and students')) {
+          p.remove();
+        }
+      });
+    };
+    syncUiText();
+    const observer = new MutationObserver(syncUiText);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, [user, activeSuite]);
 
   const handleSignIn = (profile) => {
