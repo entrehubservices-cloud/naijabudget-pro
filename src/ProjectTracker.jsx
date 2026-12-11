@@ -109,16 +109,16 @@ function getRedFlags(project) {
   const flags = [];
   const pct = project.approved > 0 ? (project.released / project.approved) * 100 : 0;
   if (pct >= 75 && ['unverified', 'stalled', 'abandoned', 'planned'].includes(project.status)) {
-    flags.push(`${pct.toFixed(0)}% released while status is ${STATUS_META[project.status]?.label || project.status}`);
+    flags.push(`${pct.toFixed(0)}% released while reported status is ${STATUS_META[project.status]?.label || project.status}. Check the latest release records and site progress.`);
   }
   if (project.expectedEnd && project.status !== 'completed') {
     const end = new Date(project.expectedEnd);
     if (!isNaN(end.getTime()) && end < new Date()) {
-      flags.push(`Overdue (expected ${project.expectedEnd})`);
+      flags.push(`Past the reported deadline (${project.expectedEnd}). Check the contract timeline and any approved extension.`);
     }
   }
   if (computeConfidence(project.checks) < 40 && project.released > 0) {
-    flags.push('Low remote verification score');
+    flags.push('Few evidence checks are marked complete. Request dated photos, documents, or a field update.');
   }
   return flags;
 }
@@ -266,7 +266,7 @@ export default function ProjectTracker({ inspection }) {
 
   // Quick Budget Line Inspector (paste project + location from budget PDF)
   const [quickProjectName, setQuickProjectName] = useState(inspection?.title ?? '');
-  const [quickLocation, setQuickLocation] = useState('');
+  const [quickLocation, setQuickLocation] = useState(inspection?.location ?? '');
   const [quickBudget, setQuickBudget] = useState(inspection?.amount == null ? '' : String(inspection.amount));
   const [inspectingSite, setInspectingSite] = useState(false);
   const [inspectedSite, setInspectedSite] = useState(null);
@@ -824,6 +824,7 @@ export default function ProjectTracker({ inspection }) {
     setInspectedSite({
       title: quickProjectName.trim() || resolvedLabel,
       locationText: resolvedLabel,
+      locationSource: direct ? "Coordinates you entered" : "Approximate search result",
       approved: parseCurrency(quickBudget),
       lat: Number(lat.toFixed(6)),
       lng: Number(lng.toFixed(6))
@@ -841,17 +842,17 @@ export default function ProjectTracker({ inspection }) {
     const newProj = {
       id: `proj-${Date.now()}`,
       title: inspectedSite.title,
-      sector: 'Education',
+      sector: 'Other',
       state: activeState,
       lga: activeLga,
       ward: activeWard,
       lat: inspectedSite.lat,
       lng: inspectedSite.lng,
-      mda: 'Ministry of Education',
+      mda: inspection?.ministry ?? '',
       contractor: '',
-      budgetYear: 2026,
+      budgetYear: inspection?.year ? Number(inspection.year) : null,
       approved: inspectedSite.approved || 0,
-      released: 0,
+      released: Number(inspection?.released ?? 0),
       expectedEnd: '',
       status: 'unverified',
       notes: `Inspected from budget line at ${inspectedSite.locationText}`,
@@ -1447,6 +1448,7 @@ export default function ProjectTracker({ inspection }) {
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
             <input
               type="text"
+              aria-label="Budget project name"
               value={quickProjectName}
               onChange={(e) => setQuickProjectName(e.target.value)}
               placeholder="Paste project name (e.g. Renovation of GSS Rigasa Classrooms)"
@@ -1456,6 +1458,7 @@ export default function ProjectTracker({ inspection }) {
             />
             <input
               type="text"
+              aria-label="Project location or coordinates"
               value={quickLocation}
               onChange={(e) => setQuickLocation(e.target.value)}
               placeholder="Paste location, school, ward, or GPS (e.g. Rigasa, Igabi, Kaduna)"
@@ -1466,6 +1469,7 @@ export default function ProjectTracker({ inspection }) {
             />
             <input
               type="text"
+              aria-label="Approved budget amount in naira"
               value={quickBudget}
               onChange={(e) => setQuickBudget(e.target.value)}
               placeholder="Budget Amount ₦ (optional)"
@@ -1485,11 +1489,11 @@ export default function ProjectTracker({ inspection }) {
           {inspectedSite && (
             <div className="mt-3 p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-black text-amber-300">
+                <p className="text-xs font-black text-amber-300" role="status">
                   Active 3D Inspection: {inspectedSite.title}
                 </p>
                 <p className="text-[11px] text-slate-300">
-                  {inspectedSite.locationText} ({inspectedSite.lat}, {inspectedSite.lng}) • {buildingCount} 3D buildings loaded
+                  {inspectedSite.locationSource}: {inspectedSite.locationText} ({inspectedSite.lat}, {inspectedSite.lng}) • {buildingCount} 3D buildings loaded
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1736,13 +1740,15 @@ export default function ProjectTracker({ inspection }) {
             {/* 3D SATELLITE VIEWPORT + SYNCED BEFORE/AFTER SWIPE OVERLAY */}
             <div className="relative rounded-3xl overflow-hidden border border-slate-700/80 shadow-2xl h-[500px] md:h-[580px] select-none">
               {/* MAIN 3D CURRENT MAP */}
-              <div ref={mainContainerRef} className={`w-full h-full ${pinDropMode ? 'cursor-crosshair' : ''}`} />
+              <div ref={mainContainerRef} role="region" aria-label="Interactive project map" className={`w-full h-full ${pinDropMode ? 'cursor-crosshair' : ''}`} />
 
               {/* SYNCED HISTORICAL WAYBACK "BEFORE" LAYER (CLIPPED BY SLIDER) */}
               {compareMode && (
                 <>
                   <div
                     ref={beforeContainerRef}
+                    inert=""
+                    aria-hidden="true"
                     className="absolute inset-0 pointer-events-none"
                     style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
                   />
@@ -1753,16 +1759,17 @@ export default function ProjectTracker({ inspection }) {
                   />
                   {/* LABELS FOR BEFORE & AFTER */}
                   <div className="absolute top-14 left-14 z-20 bg-amber-500 text-slate-950 px-2.5 py-1 rounded-lg text-[11px] font-black shadow-lg pointer-events-none">
-                    BEFORE: Esri Wayback release {activeWaybackLabel}
+                    BEFORE: Esri Wayback · Release {activeWaybackLabel} · Capture date unavailable
                   </div>
                   <div className="absolute top-14 right-4 z-20 bg-teal-500 text-slate-950 px-2.5 py-1 rounded-lg text-[11px] font-black shadow-lg pointer-events-none">
-                    AFTER: {BASE_LAYERS[baseLayerKey]?.label || "Selected basemap"} · Capture date unavailable
+                    AFTER: {BASE_LAYERS[baseLayerKey]?.name || "Selected basemap"} · Capture date unavailable
                   </div>
                   {/* DRAGGABLE RANGE SLIDER AT BOTTOM */}
                   <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 bg-slate-950/90 border border-teal-500/50 px-4 py-2 rounded-2xl flex items-center gap-3 shadow-2xl w-[86%] max-w-md">
                     <span className="text-[10px] font-black text-amber-300 shrink-0">BEFORE</span>
                     <input
                       type="range"
+                      aria-label="Before and after imagery split"
                       min="5"
                       max="95"
                       value={splitPct}
@@ -1889,6 +1896,7 @@ export default function ProjectTracker({ inspection }) {
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-bold text-slate-400">Project Status:</label>
                   <select
+                    aria-label="Reported project status"
                     value={selectedProject.status}
                     onChange={(e) => updateProject(selectedProject.id, { status: e.target.value })}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border outline-none ${
@@ -1904,7 +1912,7 @@ export default function ProjectTracker({ inspection }) {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-black flex items-center gap-1.5">
-                      <Sparkles size={13} className="text-teal-400" /> Remote Verification Checklist
+                      <Sparkles size={13} className="text-teal-400" /> Evidence Checklist
                     </span>
                     <span className="text-xs font-black text-teal-400">
                       {computeConfidence(selectedProject.checks)}%
@@ -1912,7 +1920,7 @@ export default function ProjectTracker({ inspection }) {
                   </div>
                   {[
                     { key: 'structureVisible', label: 'Building or work visible in 3D / satellite view' },
-                    { key: 'waybackChange', label: 'Progress confirmed on Before/After Wayback swipe' },
+                    { key: 'waybackChange', label: 'Visible change observed in comparison imagery' },
                     { key: 'notDuplicate', label: 'Checked nearby GRID3 / OSM facilities (not duplicate)' },
                     { key: 'photoAttached', label: 'Field photo or document evidence attached' },
                     { key: 'communityConfirmed', label: 'Community member confirmed on the ground' }
@@ -2066,7 +2074,7 @@ export default function ProjectTracker({ inspection }) {
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${STATUS_META[p.status]?.bg}`}>
                               {STATUS_META[p.status]?.label}
                             </span>
-                            <span className="text-[10px] font-bold text-teal-400">{conf}% verified</span>
+                            <span className="text-[10px] font-bold text-teal-400">{conf}% of evidence checks marked</span>
                           </div>
                           <p className="font-bold text-xs leading-snug">{p.title}</p>
                           <p className="text-[11px] text-slate-400 mt-0.5">
@@ -2076,7 +2084,7 @@ export default function ProjectTracker({ inspection }) {
                             <span className="font-bold text-slate-300">{formatShortCurrency(p.approved)}</span>
                             {flags.length > 0 && (
                               <span className="inline-flex items-center gap-1 text-red-400 font-bold">
-                                <AlertTriangle size={11} /> {flags.length} flag
+                                <AlertTriangle size={11} /> {flags.length} {flags.length === 1 ? "flag" : "flags"}
                               </span>
                             )}
                           </div>

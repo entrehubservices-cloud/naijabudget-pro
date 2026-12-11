@@ -1876,7 +1876,7 @@ export default function BudgetAnalyzerApp({ sample = false, onInspect }) {
                               <DynamicClassificationTable
                                 title="Major Capital Projects"
                                 items={mda.sectorCapital}
-                                onInspect={onInspect && !sample ? item => onInspect({ title: item.name, state: activeState, year: activeYear, amount: item.allocation, released: item.released }) : undefined}
+                                onInspect={onInspect && !sample ? item => onInspect({ title: item.name, state: activeState, year: activeYear, amount: item.allocation, released: item.released, location: item.location, ministry: mda.name }) : undefined}
                                 listKey="sectorCapital"
                                 mdaId={mda.id}
                                 parentAllocation={mda.topAllocation}
