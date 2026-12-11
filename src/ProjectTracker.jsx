@@ -1,0 +1,2282 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  Crosshair,
+  Satellite,
+  Layers,
+  MapPin,
+  Search,
+  Plus,
+  Trash2,
+  Download,
+  Upload,
+  ShieldAlert,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Eye,
+  Compass,
+  School,
+  HeartPulse,
+  Droplets,
+  Sparkles,
+  FileDown,
+  X,
+  RefreshCw,
+  AlertTriangle,
+  Camera,
+  Box,
+  RotateCw,
+  Columns2,
+  Mountain,
+  ClipboardPaste
+} from 'lucide-react';
+import {
+  STATES,
+  NIGERIA_STATE_CENTERS,
+  KADUNA_LGAS,
+  formatCurrency,
+  formatShortCurrency,
+  parseCurrency
+} from './sample-data';
+
+const PROJECTS_STORAGE_KEY = 'naijabudget_projects_v1';
+
+const GRID3_BASE = 'https://services3.arcgis.com/BU6Aadhn6tbBEdyk/arcgis/rest/services';
+const WAYBACK_CONFIG_URL = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json';
+const OVERPASS_MIRRORS = [
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass-api.de/api/interpreter'
+];
+
+const SECTORS = [
+  'Education',
+  'Health',
+  'Roads & Infrastructure',
+  'Water / WASH',
+  'Ward Fund (₦100M)',
+  'Agriculture',
+  'Electrification',
+  'Other'
+];
+
+const STATUS_META = {
+  planned: { label: 'Planned', color: '#64748b', bg: 'bg-slate-100 text-slate-700' },
+  awarded: { label: 'Awarded', color: '#6366f1', bg: 'bg-indigo-100 text-indigo-700' },
+  ongoing: { label: 'Ongoing', color: '#0ea5e9', bg: 'bg-sky-100 text-sky-700' },
+  stalled: { label: 'Stalled', color: '#f59e0b', bg: 'bg-amber-100 text-amber-800' },
+  abandoned: { label: 'Abandoned', color: '#ef4444', bg: 'bg-red-100 text-red-700' },
+  completed: { label: 'Completed', color: '#10b981', bg: 'bg-emerald-100 text-emerald-700' },
+  unverified: { label: 'Unverified', color: '#a855f7', bg: 'bg-purple-100 text-purple-700' }
+};
+
+const BASE_LAYERS = {
+  esri_sat: {
+    name: 'Satellite (Current)',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    maxzoom: 19
+  },
+  eox_s2: {
+    name: 'Sentinel-2 Yearly',
+    url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-{year}_3857/default/g/{z}/{y}/{x}.jpg',
+    maxzoom: 14
+  },
+  nasa_lights: {
+    name: 'Night Lights (NASA)',
+    url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_DayNightBand_At_Sensor_Radiance/default/2025-11-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpg',
+    maxzoom: 8
+  },
+  osm: {
+    name: 'Street Map (OSM)',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    maxzoom: 19
+  }
+};
+
+const DEFAULT_WAYBACK_RELEASES = [
+  { id: '3692', label: '2026-11' },
+  { id: '43291', label: '2026-10' },
+  { id: '32337', label: '2018-05' },
+  { id: '31144', label: '2014-06' }
+];
+
+function computeConfidence(checks = {}) {
+  const keys = ['structureVisible', 'waybackChange', 'notDuplicate', 'photoAttached', 'communityConfirmed'];
+  const done = keys.filter((k) => Boolean(checks[k])).length;
+  return Math.round((done / keys.length) * 100);
+}
+
+function getRedFlags(project) {
+  const flags = [];
+  const pct = project.approved > 0 ? (project.released / project.approved) * 100 : 0;
+  if (pct >= 75 && ['unverified', 'stalled', 'abandoned', 'planned'].includes(project.status)) {
+    flags.push(`${pct.toFixed(0)}% released while reported status is ${STATUS_META[project.status]?.label || project.status}. Check the latest release records and site progress.`);
+  }
+  if (project.expectedEnd && project.status !== 'completed') {
+    const end = new Date(project.expectedEnd);
+    if (!isNaN(end.getTime()) && end < new Date()) {
+      flags.push(`Past the reported deadline (${project.expectedEnd}). Check the contract timeline and any approved extension.`);
+    }
+  }
+  if (computeConfidence(project.checks) < 40 && project.released > 0) {
+    flags.push('Few evidence checks are marked complete. Request dated photos, documents, or a field update.');
+  }
+  return flags;
+}
+
+function parseCoordsInput(text) {
+  const clean = (text || '').trim().replace(/^geo:/i, '');
+  const match = clean.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const lat = parseFloat(match[1]);
+  const lng = parseFloat(match[2]);
+  if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+    return { lat, lng };
+  }
+  return null;
+}
+
+function getGeoJsonBounds(geojson) {
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+
+  const walk = (coords) => {
+    if (!Array.isArray(coords)) return;
+    if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+      if (coords[0] < minLng) minLng = coords[0];
+      if (coords[0] > maxLng) maxLng = coords[0];
+      if (coords[1] < minLat) minLat = coords[1];
+      if (coords[1] > maxLat) maxLat = coords[1];
+    } else {
+      coords.forEach(walk);
+    }
+  };
+
+  (geojson?.features || []).forEach((f) => walk(f?.geometry?.coordinates));
+  if (!isFinite(minLng)) return null;
+  return [
+    [minLng, minLat],
+    [maxLng, maxLat]
+  ];
+}
+
+function buildRasterStyle(tileUrl, maxzoom, showLabels, enableTerrain) {
+  const sources = {
+    'base-raster': {
+      type: 'raster',
+      tiles: [tileUrl],
+      tileSize: 256,
+      maxzoom: maxzoom || 19
+    },
+    'esri-labels': {
+      type: 'raster',
+      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],
+      tileSize: 256,
+      maxzoom: 19
+    },
+    'terrain-dem': {
+      type: 'raster-dem',
+      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+      encoding: 'terrarium',
+      tileSize: 256,
+      maxzoom: 14
+    },
+    'lga-geo': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+    'ward-geo': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+    'osm-buildings-3d': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+    'grid3-facilities': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }
+  };
+
+  const layers = [
+    { id: 'base-layer', type: 'raster', source: 'base-raster' },
+    {
+      id: 'labels-layer',
+      type: 'raster',
+      source: 'esri-labels',
+      layout: { visibility: showLabels ? 'visible' : 'none' },
+      paint: { 'raster-opacity': 0.9 }
+    },
+    {
+      id: 'lga-fill',
+      type: 'fill',
+      source: 'lga-geo',
+      paint: { 'fill-color': '#14b8a6', 'fill-opacity': 0.06 }
+    },
+    {
+      id: 'lga-line',
+      type: 'line',
+      source: 'lga-geo',
+      paint: { 'line-color': '#14b8a6', 'line-width': 1.8 }
+    },
+    {
+      id: 'ward-fill',
+      type: 'fill',
+      source: 'ward-geo',
+      paint: {
+        'fill-color': ['case', ['boolean', ['get', 'selected'], false], '#f59e0b', '#38bdf8'],
+        'fill-opacity': ['case', ['boolean', ['get', 'selected'], false], 0.2, 0.06]
+      }
+    },
+    {
+      id: 'ward-line',
+      type: 'line',
+      source: 'ward-geo',
+      paint: {
+        'line-color': ['case', ['boolean', ['get', 'selected'], false], '#f59e0b', '#38bdf8'],
+        'line-width': ['case', ['boolean', ['get', 'selected'], false], 3, 1.4]
+      }
+    },
+    {
+      id: 'osm-buildings-extrusion',
+      type: 'fill-extrusion',
+      source: 'osm-buildings-3d',
+      paint: {
+        'fill-extrusion-color': ['coalesce', ['get', 'color'], '#14b8a6'],
+        'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
+        'fill-extrusion-base': 0,
+        'fill-extrusion-opacity': 0.78
+      }
+    },
+    {
+      id: 'grid3-points',
+      type: 'circle',
+      source: 'grid3-facilities',
+      paint: {
+        'circle-radius': 5.5,
+        'circle-color': ['coalesce', ['get', 'color'], '#22c55e'],
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff'
+      }
+    }
+  ];
+
+  return {
+    version: 8,
+    sources,
+    layers,
+    ...(enableTerrain ? { terrain: { source: 'terrain-dem', exaggeration: 1.4 } } : {})
+  };
+}
+
+export default function ProjectTracker({ inspection }) {
+  // Projects state (clean start, zero fake demo projects)
+  const [projects, setProjects] = useState([]);
+  const [selectedId, setSelectedId] = useState(null);
+
+  // Quick Budget Line Inspector (paste project + location from budget PDF)
+  const [quickProjectName, setQuickProjectName] = useState(inspection?.title ?? '');
+  const [quickLocation, setQuickLocation] = useState(inspection?.location ?? '');
+  const [quickBudget, setQuickBudget] = useState(inspection?.amount == null ? '' : String(inspection.amount));
+  const [inspectingSite, setInspectingSite] = useState(false);
+  const [inspectedSite, setInspectedSite] = useState(null);
+
+  // Navigation & drill-down state (no default state: user chooses explicitly)
+  const [activeState, setActiveState] = useState(inspection?.state ?? '');
+  const [activeLga, setActiveLga] = useState('');
+  const [activeWard, setActiveWard] = useState('');
+  const [lgaList, setLgaList] = useState([]);
+  const [wardList, setWardList] = useState([]);
+  const [loadingGeo, setLoadingGeo] = useState('');
+
+  // 3D Map & HUD state
+  const [hudMode, setHudMode] = useState(true);
+  const [is3D, setIs3D] = useState(true);
+  const [enableTerrain, setEnableTerrain] = useState(false);
+  const [show3DBuildings, setShow3DBuildings] = useState(true);
+  const [orbiting, setOrbiting] = useState(false);
+  const [compareMode, setCompareMode] = useState(false);
+  const [splitPct, setSplitPct] = useState(50);
+
+  const [baseLayerKey, setBaseLayerKey] = useState('esri_sat');
+  const [showLabels, setShowLabels] = useState(true);
+  const [eoxYear, setEoxYear] = useState('2025');
+  const [waybackReleases, setWaybackReleases] = useState(DEFAULT_WAYBACK_RELEASES);
+  const [waybackReleaseId, setWaybackReleaseId] = useState('32337');
+  const [showGrid3Layer, setShowGrid3Layer] = useState({ schools: false, health: false, water: false });
+  const [cursorCoords, setCursorCoords] = useState({ lat: 9.082, lng: 8.6753, zoom: 5.5, pitch: 35 });
+  const [buildingCount, setBuildingCount] = useState(0);
+
+  // Modals & nearby check
+  const [pinDropMode, setPinDropMode] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [nearbyOsm, setNearbyOsm] = useState(null);
+  const [loadingOsm, setLoadingOsm] = useState(false);
+  const [toast, setToast] = useState('');
+
+  const [draft, setDraft] = useState({
+    title: '',
+    sector: 'Education',
+    state: '',
+    lga: '',
+    ward: '',
+    lat: 9.082,
+    lng: 8.6753,
+    mda: '',
+    contractor: '',
+    budgetYear: '',
+    approved: 0,
+    released: 0,
+    expectedEnd: '',
+    status: 'ongoing',
+    notes: ''
+  });
+
+  // MapLibre refs
+  const mainContainerRef = useRef(null);
+  const beforeContainerRef = useRef(null);
+  const mapRef = useRef(null);
+  const beforeMapRef = useRef(null);
+  const markersRef = useRef([]);
+  const inspectMarkerRef = useRef(null);
+  const orbitFrameRef = useRef(null);
+  const mapLoadedRef = useRef(false);
+  const wardFeaturesCacheRef = useRef([]);
+  const importInputRef = useRef(null);
+  const photoInputRef = useRef(null);
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3000);
+  };
+
+  // Load saved projects
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(PROJECTS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setProjects(parsed);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
+    } catch {
+      // ignore
+    }
+  }, [projects]);
+
+  // Load Esri Wayback release catalog
+  useEffect(() => {
+    let active = true;
+    fetch(WAYBACK_CONFIG_URL)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const entries = Object.entries(data)
+          .map(([id, item]) => {
+            const match = (item.itemTitle || '').match(/(\d{4}-\d{2}-\d{2})/);
+            return { id, date: match ? match[1] : '', label: match ? match[1] : item.itemTitle };
+          })
+          .filter((e) => e.date)
+          .sort((a, b) => b.date.localeCompare(a.date));
+
+        const byYear = [];
+        const seenYears = new Set();
+        for (const e of entries) {
+          const yr = e.date.slice(0, 4);
+          if (!seenYears.has(yr)) {
+            seenYears.add(yr);
+            byYear.push({ id: e.id, label: e.date });
+          }
+        }
+        if (byYear.length > 0) {
+          setWaybackReleases(byYear);
+          const yr2021 = byYear.find((r) => r.label.startsWith('2021')) || byYear[Math.min(4, byYear.length - 1)];
+          if (yr2021) setWaybackReleaseId(yr2021.id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Initialize Main 3D MapLibre Map (using pre-built window.maplibregl to avoid Vite worker transpilation bugs)
+  useEffect(() => {
+    if (!mainContainerRef.current || mapRef.current) return;
+    const maplibregl = window.maplibregl;
+    if (!maplibregl) {
+      showToast('Map engine is still loading. Please refresh in a moment.');
+      return;
+    }
+
+    const initialStyle = buildRasterStyle(BASE_LAYERS.esri_sat.url, 19, true, false);
+    const map = new maplibregl.Map({
+      container: mainContainerRef.current,
+      style: initialStyle,
+      center: [8.6753, 9.082],
+      zoom: 5.4,
+      pitch: 35,
+      bearing: 0,
+      maxZoom: 20.5,
+      antialias: true
+    });
+
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-left');
+    mapRef.current = map;
+
+    map.on('load', () => {
+      mapLoadedRef.current = true;
+      map.resize();
+    });
+
+    const syncBeforeCamera = () => {
+      const bm = beforeMapRef.current;
+      if (!bm) return;
+      bm.jumpTo({
+        center: map.getCenter(),
+        zoom: map.getZoom(),
+        bearing: map.getBearing(),
+        pitch: map.getPitch()
+      });
+    };
+
+    map.on('move', () => {
+      const c = map.getCenter();
+      setCursorCoords({
+        lat: Number(c.lat.toFixed(5)),
+        lng: Number(c.lng.toFixed(5)),
+        zoom: Number(map.getZoom().toFixed(1)),
+        pitch: Math.round(map.getPitch())
+      });
+      syncBeforeCamera();
+    });
+
+    // Click on GRID3 facility point to see info popup
+    map.on('click', 'grid3-points', (e) => {
+      const f = e.features?.[0];
+      if (!f) return;
+      const p = f.properties || {};
+      new maplibregl.Popup({ closeButton: true })
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div style="font-size:12px;color:#0f172a"><strong>${p.title || 'Public Facility'}</strong><br/><span style="color:#475569">${p.type || ''}${p.sub ? ' - ' + p.sub : ''}</span><br/><span style="font-size:10px;color:#0d9488">Verified GRID3 Nigeria</span></div>`
+        )
+        .addTo(map);
+    });
+
+    // Click on 3D extruded building to inspect building tag
+    map.on('click', 'osm-buildings-extrusion', (e) => {
+      const f = e.features?.[0];
+      if (!f) return;
+      const p = f.properties || {};
+      new maplibregl.Popup({ closeButton: true })
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div style="font-size:12px;color:#0f172a"><strong>${p.name || 'Mapped Building'}</strong><br/><span style="color:#475569">Type: ${p.buildingType || 'structure'} | Est. Height: ${p.height || 8}m</span><br/><span style="font-size:10px;color:#0d9488">3D OpenStreetMap Footprint</span></div>`
+        )
+        .addTo(map);
+    });
+
+    return () => {
+      if (orbitFrameRef.current) cancelAnimationFrame(orbitFrameRef.current);
+      map.remove();
+      mapRef.current = null;
+      mapLoadedRef.current = false;
+    };
+  }, []);
+
+  // Initialize / destroy synced "Before" Wayback Map when Compare Mode is toggled
+  useEffect(() => {
+    if (!compareMode) {
+      if (beforeMapRef.current) {
+        beforeMapRef.current.remove();
+        beforeMapRef.current = null;
+      }
+      return;
+    }
+
+    if (!beforeContainerRef.current || !mapRef.current || !window.maplibregl) return;
+    const maplibregl = window.maplibregl;
+
+    const waybackUrl = `https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/${waybackReleaseId || '32337'}/{z}/{y}/{x}`;
+    const main = mapRef.current;
+
+    const bMap = new maplibregl.Map({
+      container: beforeContainerRef.current,
+      style: {
+        version: 8,
+        sources: {
+          wayback: { type: 'raster', tiles: [waybackUrl], tileSize: 256, maxzoom: 19 }
+        },
+        layers: [{ id: 'wayback-layer', type: 'raster', source: 'wayback' }]
+      },
+      center: main.getCenter(),
+      zoom: main.getZoom(),
+      bearing: main.getBearing(),
+      pitch: main.getPitch(),
+      interactive: false
+    });
+
+    beforeMapRef.current = bMap;
+
+    return () => {
+      bMap.remove();
+      beforeMapRef.current = null;
+    };
+  }, [compareMode, waybackReleaseId]);
+
+  // 360-degree 3D Orbit Animation
+  useEffect(() => {
+    if (!orbiting || !mapRef.current) {
+      if (orbitFrameRef.current) cancelAnimationFrame(orbitFrameRef.current);
+      return;
+    }
+
+    const map = mapRef.current;
+    const step = () => {
+      if (!mapRef.current) return;
+      map.rotateTo((map.getBearing() + 0.35) % 360, { duration: 0 });
+      orbitFrameRef.current = requestAnimationFrame(step);
+    };
+    orbitFrameRef.current = requestAnimationFrame(step);
+
+    return () => {
+      if (orbitFrameRef.current) cancelAnimationFrame(orbitFrameRef.current);
+    };
+  }, [orbiting]);
+
+  // Toggle 3D Pitch
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.easeTo({ pitch: is3D ? 60 : 0, duration: 600 });
+  }, [is3D]);
+
+  // Toggle 3D Terrain
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    try {
+      if (enableTerrain && map.getSource('terrain-dem')) {
+        map.setTerrain({ source: 'terrain-dem', exaggeration: 1.4 });
+      } else {
+        map.setTerrain(null);
+      }
+    } catch {
+      // ignore if style reloading
+    }
+  }, [enableTerrain]);
+
+  // Toggle 3D Buildings Layer Visibility
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    if (map.getLayer('osm-buildings-extrusion')) {
+      map.setLayoutProperty('osm-buildings-extrusion', 'visibility', show3DBuildings ? 'visible' : 'none');
+    }
+  }, [show3DBuildings]);
+
+  // Update Base Imagery & Labels
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+
+    const cfg = BASE_LAYERS[baseLayerKey] || BASE_LAYERS.esri_sat;
+    let url = cfg.url;
+    if (baseLayerKey === 'eox_s2') {
+      url = url.replace('{year}', eoxYear || '2025');
+    }
+
+    try {
+      if (map.getLayer('base-layer')) map.removeLayer('base-layer');
+      if (map.getSource('base-raster')) map.removeSource('base-raster');
+
+      map.addSource('base-raster', {
+        type: 'raster',
+        tiles: [url],
+        tileSize: 256,
+        maxzoom: cfg.maxzoom
+      });
+      map.addLayer({ id: 'base-layer', type: 'raster', source: 'base-raster' }, 'labels-layer');
+
+      if (map.getLayer('labels-layer')) {
+        map.setLayoutProperty(
+          'labels-layer',
+          'visibility',
+          showLabels && baseLayerKey !== 'osm' ? 'visible' : 'none'
+        );
+      }
+    } catch {
+      // ignore during rapid switches
+    }
+  }, [baseLayerKey, eoxYear, showLabels]);
+
+  // Click map to drop a pin when pinDropMode is on
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const onClick = (e) => {
+      if (!pinDropMode) return;
+      const lat = Number(e.lngLat.lat.toFixed(6));
+      const lng = Number(e.lngLat.lng.toFixed(6));
+      setDraft((prev) => ({
+        ...prev,
+        state: activeState,
+        lga: activeLga || prev.lga,
+        ward: activeWard || prev.ward,
+        lat,
+        lng
+      }));
+      setPinDropMode(false);
+      setShowAddForm(true);
+      fetch3DBuildingsAt(lat, lng);
+      showToast(`Pinned location: ${lat}, ${lng}`);
+    };
+
+    map.on('click', onClick);
+    return () => map.off('click', onClick);
+  }, [pinDropMode, activeState, activeLga, activeWard]);
+
+  // Fetch live 3D Building Footprints around a target lat/lng from OSM Overpass
+  const fetch3DBuildingsAt = async (lat, lng) => {
+    setLoadingGeo('Loading 3D building structures...');
+    const query = `[out:json][timeout:18];(way["building"](around:550,${lat},${lng}););out body;>;out skel qt;`;
+
+    for (const mirror of OVERPASS_MIRRORS) {
+      try {
+        const res = await fetch(mirror, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `data=${encodeURIComponent(query)}`
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const nodes = {};
+        (json.elements || []).forEach((el) => {
+          if (el.type === 'node') nodes[el.id] = [el.lon, el.lat];
+        });
+
+        const features = [];
+        (json.elements || []).forEach((el) => {
+          if (el.type === 'way' && Array.isArray(el.nodes) && el.nodes.length >= 4) {
+            const ring = el.nodes.map((nid) => nodes[nid]).filter(Boolean);
+            if (ring.length >= 4) {
+              const tags = el.tags || {};
+              const levels = parseFloat(tags['building:levels'] || '0');
+              const explicitH = parseFloat(tags.height || '0');
+              const bType = tags.building || 'yes';
+              const isPublic = /school|hospital|clinic|university|college|public|civic|government/i.test(
+                `${bType} ${tags.amenity || ''} ${tags.name || ''}`
+              );
+              const height = explicitH > 0 ? explicitH : levels > 0 ? levels * 3.6 : isPublic ? 11 : 6.5;
+
+              features.push({
+                type: 'Feature',
+                geometry: { type: 'Polygon', coordinates: [ring] },
+                properties: {
+                  name: tags.name || (isPublic ? 'Public / School Building' : 'Building Structure'),
+                  buildingType: tags.amenity || bType,
+                  height,
+                  color: isPublic ? '#f59e0b' : '#14b8a6'
+                }
+              });
+            }
+          }
+        });
+
+        setBuildingCount(features.length);
+        const src = mapRef.current?.getSource('osm-buildings-3d');
+        if (src) {
+          src.setData({ type: 'FeatureCollection', features });
+        }
+        setLoadingGeo('');
+        return features.length;
+      } catch {
+        // try next mirror
+      }
+    }
+    setLoadingGeo('');
+    return 0;
+  };
+
+  // Query nearby OSM schools/clinics/wells around a point
+  const checkNearbyOsm = async (lat, lng) => {
+    setLoadingOsm(true);
+    setNearbyOsm(null);
+    const query = `[out:json][timeout:18];(nwr["amenity"~"school|hospital|clinic|college|university"](around:2000,${lat},${lng});nwr["man_made"="water_well"](around:2000,${lat},${lng}););out center 25;`;
+
+    for (const mirror of OVERPASS_MIRRORS) {
+      try {
+        const res = await fetch(mirror, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `data=${encodeURIComponent(query)}`
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const items = (json.elements || []).map((el) => ({
+          id: el.id,
+          name: el.tags?.name || el.tags?.amenity || el.tags?.man_made || 'Public Facility',
+          type: el.tags?.amenity || el.tags?.man_made || 'facility'
+        }));
+        setNearbyOsm({ count: items.length, items: items.slice(0, 8) });
+        setLoadingOsm(false);
+        return;
+      } catch {
+        // try next mirror
+      }
+    }
+    setNearbyOsm({ error: 'OSM scan timed out. Try again or toggle GRID3 overlays.' });
+    setLoadingOsm(false);
+  };
+
+  // QUICK BUDGET LINE INSPECTOR: Paste project name & location -> instant 3D fly-to + buildings + before/after!
+  const handleQuickInspect = async (e) => {
+    e.preventDefault();
+    const locQuery = quickLocation.trim() || quickProjectName.trim();
+    if (!locQuery) return;
+
+    setInspectingSite(true);
+    setOrbiting(false);
+
+    let lat = null;
+    let lng = null;
+    let resolvedLabel = locQuery;
+
+    // 1. Direct coordinates?
+    const direct = parseCoordsInput(locQuery);
+    if (direct) {
+      lat = direct.lat;
+      lng = direct.lng;
+    }
+
+    // 2. Try Nominatim Nigeria
+    if (lat === null) {
+      try {
+        const qWithState =
+          activeState && !locQuery.toLowerCase().includes(activeState.toLowerCase())
+            ? `${locQuery}, ${activeState}, Nigeria`
+            : `${locQuery}, Nigeria`;
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(qWithState)}&format=json&countrycodes=ng&limit=1`
+        );
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          lat = parseFloat(data[0].lat);
+          lng = parseFloat(data[0].lon);
+          resolvedLabel = data[0].display_name.split(',').slice(0, 3).join(', ');
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    // 3. Fallback: Photon Komoot geocoder
+    if (lat === null) {
+      try {
+        const res = await fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(`${locQuery} ${activeState} Nigeria`)}&limit=1`
+        );
+        const data = await res.json();
+        const feat = data?.features?.[0];
+        if (feat?.geometry?.coordinates) {
+          lng = feat.geometry.coordinates[0];
+          lat = feat.geometry.coordinates[1];
+          resolvedLabel = [feat.properties?.name, feat.properties?.city || feat.properties?.state]
+            .filter(Boolean)
+            .join(', ');
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    setInspectingSite(false);
+
+    if (lat === null || lng === null) {
+      showToast('Location not found. Try adding the town or LGA name (e.g. "Rigasa, Igabi, Kaduna") or GPS coordinates.');
+      return;
+    }
+
+    // Fly 3D camera directly down to building-level zoom!
+    setIs3D(true);
+    setBaseLayerKey('esri_sat');
+    const map = mapRef.current;
+    if (map) {
+      map.flyTo({
+        center: [lng, lat],
+        zoom: 17.8,
+        pitch: 60,
+        bearing: -25,
+        speed: 1.4,
+        essential: true
+      });
+
+      if (inspectMarkerRef.current) inspectMarkerRef.current.remove();
+      const el = document.createElement('div');
+      el.setAttribute('role', 'img');
+      el.setAttribute('aria-label', 'Inspected project location');
+      el.style.cssText =
+        'width:22px;height:22px;border-radius:9999px;background:#f59e0b;border:3px solid #ffffff;box-shadow:0 0 0 6px rgba(245,158,11,0.38),0 4px 14px rgba(0,0,0,0.6);';
+      if (window.maplibregl) {
+        inspectMarkerRef.current = new window.maplibregl.Marker({ element: el })
+          .setLngLat([lng, lat])
+          .addTo(map);
+      }
+    }
+
+    setInspectedSite({
+      title: quickProjectName.trim() || resolvedLabel,
+      locationText: resolvedLabel,
+      locationSource: direct ? "Coordinates you entered" : "Approximate search result",
+      approved: parseCurrency(quickBudget),
+      lat: Number(lat.toFixed(6)),
+      lng: Number(lng.toFixed(6))
+    });
+
+    // Load 3D building structures + nearby facilities automatically
+    const bCount = await fetch3DBuildingsAt(lat, lng);
+    checkNearbyOsm(lat, lng);
+    showToast(`3D Site Loaded (${bCount} 3D buildings mapped). Drag Compare Slider to check Before vs After!`);
+  };
+
+  // Save inspected site directly into Tracked Projects
+  const saveInspectedToProjects = () => {
+    if (!inspectedSite) return;
+    const newProj = {
+      id: `proj-${Date.now()}`,
+      title: inspectedSite.title,
+      sector: 'Other',
+      state: activeState,
+      lga: activeLga,
+      ward: activeWard,
+      lat: inspectedSite.lat,
+      lng: inspectedSite.lng,
+      mda: inspection?.ministry ?? '',
+      contractor: '',
+      budgetYear: inspection?.year ? Number(inspection.year) : null,
+      approved: inspectedSite.approved || 0,
+      released: Number(inspection?.released ?? 0),
+      expectedEnd: '',
+      status: 'unverified',
+      notes: `Inspected from budget line at ${inspectedSite.locationText}`,
+      checks: {
+        structureVisible: buildingCount > 0,
+        waybackChange: false,
+        notDuplicate: false,
+        photoAttached: false,
+        communityConfirmed: false
+      },
+      photos: [],
+      createdAt: new Date().toISOString()
+    };
+    setProjects((prev) => [newProj, ...prev]);
+    setSelectedId(newProj.id);
+    setInspectedSite(null);
+    if (inspectMarkerRef.current) {
+      inspectMarkerRef.current.remove();
+      inspectMarkerRef.current = null;
+    }
+    showToast('Saved to Tracked Projects');
+  };
+
+  // Load GRID3 LGAs when State changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!activeState) return;
+
+    const center = NIGERIA_STATE_CENTERS[activeState] || [9.082, 8.6753];
+    if (map) {
+      map.flyTo({ center: [center[1], center[0]], zoom: 8, pitch: is3D ? 45 : 0, duration: 900 });
+    }
+
+    setActiveLga('');
+    setActiveWard('');
+    setWardList([]);
+    wardFeaturesCacheRef.current = [];
+    map?.getSource('lga-geo')?.setData({ type: 'FeatureCollection', features: [] });
+    map?.getSource('ward-geo')?.setData({ type: 'FeatureCollection', features: [] });
+    map?.getSource('grid3-facilities')?.setData({ type: 'FeatureCollection', features: [] });
+
+    if (activeState === 'Kaduna') {
+      setLgaList(KADUNA_LGAS);
+    } else {
+      setLgaList([]);
+    }
+
+    const controller = new AbortController();
+    setLoadingGeo(`Loading ${activeState} LGAs...`);
+
+    const stateEsc = activeState.replace(/'/g, "''");
+    const lgaUrl = `${GRID3_BASE}/NGA_LGA_Boundaries_2/FeatureServer/0/query?where=${encodeURIComponent(
+      `statename='${stateEsc}'`
+    )}&outFields=lganame,statename&returnGeometry=true&maxAllowableOffset=0.002&outSR=4326&f=geojson`;
+
+    fetch(lgaUrl, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((geo) => {
+        if (!geo || !Array.isArray(geo.features) || geo.features.length === 0) return;
+        const names = Array.from(new Set(geo.features.map((f) => f.properties?.lganame).filter(Boolean))).sort();
+        if (names.length > 0) setLgaList(names);
+
+        const src = mapRef.current?.getSource('lga-geo');
+        if (src) src.setData(geo);
+
+        const bounds = getGeoJsonBounds(geo);
+        if (bounds && mapRef.current) {
+          mapRef.current.fitBounds(bounds, { padding: 30, pitch: is3D ? 45 : 0, duration: 800 });
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingGeo(''));
+
+    return () => controller.abort();
+  }, [activeState]);
+
+  // Load GRID3 Wards when LGA changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!activeState || !activeLga) {
+      setWardList([]);
+      map?.getSource('ward-geo')?.setData({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoadingGeo(`Loading ${activeLga} wards...`);
+
+    const stateEsc = activeState.replace(/'/g, "''");
+    const lgaEsc = activeLga.replace(/'/g, "''");
+    const wardUrl = `${GRID3_BASE}/GRID3_NGA_operational_wards_v4_0/FeatureServer/0/query?where=${encodeURIComponent(
+      `state='${stateEsc}' AND lga='${lgaEsc}'`
+    )}&outFields=state,lga,ward&returnGeometry=true&maxAllowableOffset=0.0008&outSR=4326&f=geojson`;
+
+    fetch(wardUrl, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((geo) => {
+        if (!geo || !Array.isArray(geo.features)) return;
+        wardFeaturesCacheRef.current = geo.features;
+        const wards = Array.from(new Set(geo.features.map((f) => f.properties?.ward).filter(Boolean))).sort();
+        setWardList(wards);
+
+        const src = mapRef.current?.getSource('ward-geo');
+        if (src) src.setData(geo);
+
+        const bounds = getGeoJsonBounds(geo);
+        if (bounds && mapRef.current) {
+          mapRef.current.fitBounds(bounds, { padding: 36, pitch: is3D ? 55 : 0, duration: 900 });
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingGeo(''));
+
+    return () => controller.abort();
+  }, [activeState, activeLga]);
+
+  // Highlight selected Ward & fly in 3D
+  useEffect(() => {
+    if (!activeWard || !wardFeaturesCacheRef.current.length || !mapRef.current) return;
+    const updated = {
+      type: 'FeatureCollection',
+      features: wardFeaturesCacheRef.current.map((f) => ({
+        ...f,
+        properties: { ...f.properties, selected: f.properties?.ward === activeWard }
+      }))
+    };
+    mapRef.current.getSource('ward-geo')?.setData(updated);
+
+    const match = updated.features.find((f) => f.properties.selected);
+    const bounds = match ? getGeoJsonBounds({ features: [match] }) : null;
+    if (bounds) {
+      mapRef.current.fitBounds(bounds, { padding: 45, pitch: is3D ? 60 : 0, maxZoom: 16.5, duration: 900 });
+    }
+  }, [activeWard]);
+
+  // Load GRID3 Schools / Clinics / Water Points
+  useEffect(() => {
+    const src = mapRef.current?.getSource('grid3-facilities');
+    if (!src) return;
+
+    const anyOn = showGrid3Layer.schools || showGrid3Layer.health || showGrid3Layer.water;
+    if (!anyOn || !activeState) {
+      src.setData({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+
+    const controller = new AbortController();
+    const stateEsc = activeState.replace(/'/g, "''");
+    const lgaEsc = activeLga.replace(/'/g, "''");
+    const tasks = [];
+
+    if (showGrid3Layer.schools) {
+      const where = activeLga ? `statename='${stateEsc}' AND lganame='${lgaEsc}'` : `statename='${stateEsc}'`;
+      tasks.push({
+        color: '#22c55e',
+        type: 'School',
+        url: `${GRID3_BASE}/Schools_in_Nigeria/FeatureServer/0/query?where=${encodeURIComponent(where)}&outFields=name,lganame,wardname&resultRecordCount=250&outSR=4326&f=geojson`
+      });
+    }
+    if (showGrid3Layer.health) {
+      const where = activeLga ? `state_standard='${stateEsc}' AND lga_standard='${lgaEsc}'` : `state_standard='${stateEsc}'`;
+      tasks.push({
+        color: '#f43f5e',
+        type: 'Health Facility',
+        url: `${GRID3_BASE}/GRID3_NGA_Health_Facilities_v4_0/FeatureServer/0/query?where=${encodeURIComponent(where)}&outFields=facility_name,lga_standard,ward_standard&resultRecordCount=250&outSR=4326&f=geojson`
+      });
+    }
+    if (showGrid3Layer.water) {
+      const where = activeLga ? `statename='${stateEsc}' AND lganame='${lgaEsc}'` : `statename='${stateEsc}'`;
+      tasks.push({
+        color: '#06b6d4',
+        type: 'Water Point',
+        url: `${GRID3_BASE}/Water_points_in_Nigeria/FeatureServer/0/query?where=${encodeURIComponent(where)}&outFields=name,lganame,wardname&resultRecordCount=250&outSR=4326&f=geojson`
+      });
+    }
+
+    setLoadingGeo('Loading GRID3 facilities...');
+    Promise.all(
+      tasks.map((t) =>
+        fetch(t.url, { signal: controller.signal })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((geo) => ({ ...t, geo }))
+          .catch(() => null)
+      )
+    )
+      .then((results) => {
+        const allFeatures = [];
+        results.forEach((res) => {
+          (res?.geo?.features || []).forEach((f) => {
+            if (!f.geometry?.coordinates) return;
+            const p = f.properties || {};
+            allFeatures.push({
+              type: 'Feature',
+              geometry: f.geometry,
+              properties: {
+                title: p.name || p.facility_name || res.type,
+                type: res.type,
+                sub: p.wardname || p.ward_standard || p.lganame || p.lga_standard || '',
+                color: res.color
+              }
+            });
+          });
+        });
+        mapRef.current?.getSource('grid3-facilities')?.setData({ type: 'FeatureCollection', features: allFeatures });
+      })
+      .finally(() => setLoadingGeo(''));
+
+    return () => controller.abort();
+  }, [showGrid3Layer, activeState, activeLga]);
+
+  // Render Project Markers on MapLibre
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
+
+    projects.forEach((p) => {
+      if (typeof p.lat !== 'number' || typeof p.lng !== 'number') return;
+      const meta = STATUS_META[p.status] || STATUS_META.unverified;
+      const isSel = p.id === selectedId;
+      const size = isSel ? 20 : 14;
+
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.setAttribute('aria-label', p.title + ' (' + meta.label + ')');
+      el.title = `${p.title} (${meta.label})`;
+      el.style.cssText = `width:${size}px;height:${size}px;border-radius:9999px;background:${meta.color};border:3px solid #ffffff;cursor:pointer;box-shadow:0 0 0 ${
+        isSel ? '5px rgba(20,184,166,0.45)' : '1px rgba(15,23,42,0.5)'
+      },0 4px 12px rgba(0,0,0,0.5);`;
+
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setSelectedId(p.id);
+        setNearbyOsm(null);
+        map.flyTo({ center: [p.lng, p.lat], zoom: 17.8, pitch: is3D ? 60 : 0, bearing: -20, duration: 1100 });
+        fetch3DBuildingsAt(p.lat, p.lng);
+      });
+
+      if (window.maplibregl) {
+        const marker = new window.maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map);
+        markersRef.current.push(marker);
+      }
+    });
+  }, [projects, selectedId, is3D]);
+
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === selectedId) || null,
+    [projects, selectedId]
+  );
+
+  const handleSaveProject = (e) => {
+    e.preventDefault();
+    if (!draft.title.trim()) return;
+
+    const newProj = {
+      id: `proj-${Date.now()}`,
+      title: draft.title.trim(),
+      sector: draft.sector,
+      state: draft.state || activeState,
+      lga: draft.lga || activeLga,
+      ward: draft.ward || activeWard,
+      lat: Number(draft.lat) || cursorCoords.lat,
+      lng: Number(draft.lng) || cursorCoords.lng,
+      mda: draft.mda.trim(),
+      contractor: draft.contractor.trim(),
+      budgetYear: Number(draft.budgetYear) || 2026,
+      approved: parseCurrency(draft.approved),
+      released: parseCurrency(draft.released),
+      expectedEnd: draft.expectedEnd,
+      status: draft.status,
+      notes: draft.notes.trim(),
+      checks: {
+        structureVisible: false,
+        waybackChange: false,
+        notDuplicate: false,
+        photoAttached: false,
+        communityConfirmed: false
+      },
+      photos: [],
+      createdAt: new Date().toISOString()
+    };
+
+    setProjects((prev) => [newProj, ...prev]);
+    setSelectedId(newProj.id);
+    setShowAddForm(false);
+    setDraft((prev) => ({ ...prev, title: '', contractor: '', approved: 0, released: 0, notes: '' }));
+    if (mapRef.current) {
+      mapRef.current.flyTo({ center: [newProj.lng, newProj.lat], zoom: 17.8, pitch: 60, bearing: -25, duration: 1100 });
+    }
+    fetch3DBuildingsAt(newProj.lat, newProj.lng);
+    showToast('Project pinned in 3D Eagle Eye');
+  };
+
+  const updateProject = (id, patch) => {
+    setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  };
+
+  const toggleProjectCheck = (id, key) => {
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === id ? { ...p, checks: { ...(p.checks || {}), [key]: !(p.checks || {})[key] } } : p
+      )
+    );
+  };
+
+  const handleAttachPhoto = (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedProject) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      updateProject(selectedProject.id, {
+        photos: [...(selectedProject.photos || []), { id: Date.now(), name: file.name, dataUrl: reader.result }],
+        checks: { ...(selectedProject.checks || {}), photoAttached: true }
+      });
+      showToast('Evidence photo attached');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const deleteProject = (id) => {
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    if (selectedId === id) setSelectedId(null);
+    showToast('Project removed');
+  };
+
+  const exportGeoJSON = () => {
+    const fc = {
+      type: 'FeatureCollection',
+      features: projects.map((p) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+        properties: { ...p, photos: undefined }
+      }))
+    };
+    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `EagleEye_3D_Projects_${activeState}.geojson`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('GeoJSON exported');
+  };
+
+  const handleImportFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result || '');
+        if (file.name.endsWith('.geojson') || file.name.endsWith('.json')) {
+          const parsed = JSON.parse(text);
+          const list = (parsed.features || []).map((f, idx) => ({
+            id: `imp-${Date.now()}-${idx}`,
+            title: f.properties?.title || f.properties?.name || `Imported Project ${idx + 1}`,
+            sector: f.properties?.sector || 'Education',
+            state: f.properties?.state || activeState,
+            lga: f.properties?.lga || '',
+            ward: f.properties?.ward || '',
+            lat: Number(f.geometry?.coordinates?.[1]) || 10.5105,
+            lng: Number(f.geometry?.coordinates?.[0]) || 7.4165,
+            mda: f.properties?.mda || '',
+            contractor: f.properties?.contractor || '',
+            budgetYear: Number(f.properties?.budgetYear) || 2026,
+            approved: Number(f.properties?.approved) || 0,
+            released: Number(f.properties?.released) || 0,
+            expectedEnd: f.properties?.expectedEnd || '',
+            status: STATUS_META[f.properties?.status] ? f.properties.status : 'unverified',
+            notes: f.properties?.notes || '',
+            checks: f.properties?.checks || {},
+            photos: []
+          }));
+          if (list.length > 0) {
+            setProjects((prev) => [...list, ...prev]);
+            showToast(`Imported ${list.length} project(s)`);
+          }
+        } else {
+          const rows = text.split(/\r?\n/).filter((r) => r.trim());
+          const headers = rows[0].split(',').map((h) => h.trim().toLowerCase());
+          const imported = rows.slice(1).map((line, idx) => {
+            const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+            const get = (k) => cols[headers.indexOf(k)] || '';
+            return {
+              id: `csv-${Date.now()}-${idx}`,
+              title: get('title') || get('project') || `Imported Project ${idx + 1}`,
+              sector: get('sector') || 'Education',
+              state: get('state') || activeState,
+              lga: get('lga') || '',
+              ward: get('ward') || '',
+              lat: parseFloat(get('lat') || get('latitude')) || 10.5105,
+              lng: parseFloat(get('lng') || get('longitude') || get('lon')) || 7.4165,
+              mda: get('mda') || '',
+              contractor: get('contractor') || '',
+              budgetYear: parseInt(get('year') || '2026', 10) || 2026,
+              approved: parseCurrency(get('approved') || '0'),
+              released: parseCurrency(get('released') || '0'),
+              expectedEnd: get('expectedend') || '',
+              status: STATUS_META[get('status').toLowerCase()] ? get('status').toLowerCase() : 'unverified',
+              notes: get('notes') || '',
+              checks: {},
+              photos: []
+            };
+          });
+          if (imported.length > 0) {
+            setProjects((prev) => [...imported, ...prev]);
+            showToast(`Imported ${imported.length} CSV project(s)`);
+          }
+        }
+      } catch {
+        showToast('Could not parse file. Use GeoJSON or CSV with title, lat, lng columns.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const exportDossierHtml = () => {
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Eagle Eye 3D Civic Project Verification Dossier</title>
+<style>
+  body { font-family: Inter, Arial, sans-serif; color: #0f172a; padding: 28px; background: #f8fafc; }
+  .wrap { max-width: 980px; margin: 0 auto; background: #fff; padding: 28px; border-radius: 16px; border: 1px solid #e2e8f0; }
+  h1 { margin: 0 0 6px; font-size: 22px; }
+  .sub { color: #475569; font-size: 13px; margin-bottom: 20px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  th { background: #f1f5f9; font-weight: 700; }
+  .flag { color: #b91c1c; font-weight: 700; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Eagle Eye 3D Civic Project Verification Dossier</h1>
+    <div class="sub">Generated on ${new Date().toLocaleDateString('en-NG')} via NaijaBudget Pro (${projects.length} tracked projects).</div>
+    <table>
+      <thead>
+        <tr><th>Project</th><th>Location</th><th>Sector & MDA</th><th>Approved</th><th>Released</th><th>Status</th><th>Confidence</th><th>Flags</th></tr>
+      </thead>
+      <tbody>
+        ${projects
+          .map((p) => {
+            const flags = getRedFlags(p);
+            return `<tr>
+              <td><strong>${p.title}</strong><br/><small>${p.lat}, ${p.lng}</small></td>
+              <td>${p.state}${p.lga ? ', ' + p.lga : ''}${p.ward ? ' (' + p.ward + ')' : ''}</td>
+              <td>${p.sector}<br/><small>${p.mda || ''}</small></td>
+              <td>${formatCurrency(p.approved)}</td>
+              <td>${formatCurrency(p.released)}</td>
+              <td>${STATUS_META[p.status]?.label || p.status}</td>
+              <td>${computeConfidence(p.checks)}%</td>
+              <td class="flag">${flags.join('; ') || 'None'}</td>
+            </tr>`;
+          })
+          .join('')}
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `EagleEye_3D_Dossier_${activeState}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Civic Field Dossier downloaded');
+  };
+
+  const stats = useMemo(() => {
+    const totalApproved = projects.reduce((s, p) => s + (p.approved || 0), 0);
+    const totalReleased = projects.reduce((s, p) => s + (p.released || 0), 0);
+    const flaggedCount = projects.filter((p) => getRedFlags(p).length > 0).length;
+    return { totalApproved, totalReleased, flaggedCount };
+  }, [projects]);
+
+  const activeWaybackLabel =
+    waybackReleases.find((r) => r.id === waybackReleaseId)?.label || 'Past Imagery';
+
+  return (
+    <div className={`min-h-[calc(100vh-110px)] ${hudMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'} transition-colors`}>
+      {toast && (
+        <div role="status" className="fixed top-24 right-6 z-[1000] bg-slate-900 text-teal-300 px-4 py-2.5 rounded-xl shadow-2xl border border-teal-500/40 text-xs font-bold">
+          {toast}
+        </div>
+      )}
+
+      <input ref={importInputRef} type="file" accept=".csv,.geojson,.json" onChange={handleImportFile} className="hidden" />
+      <input ref={photoInputRef} type="file" accept="image/*" onChange={handleAttachPhoto} className="hidden" />
+
+      <div className="max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-4">
+        {/* TOP HEADER */}
+        <div
+          className={`rounded-3xl p-4 md:p-5 border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+            hudMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-2xl bg-teal-500/15 border border-teal-500/30 text-teal-400 shrink-0">
+              <Satellite size={22} />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-black text-lg md:text-xl tracking-tight">Eagle Eye 3D Project Watch</h2>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-teal-500/15 text-teal-400 border border-teal-500/30">
+                  3D Buildings + Terrain + Before/After Swipe
+                </span>
+              </div>
+              <p className={`text-xs mt-0.5 ${hudMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                Paste any project name and location from a budget document to fly straight into 3D building view, compare past vs. current satellite imagery, and verify delivery remotely.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPinDropMode(!pinDropMode);
+                if (!pinDropMode) showToast('Click any spot on the 3D map to pin a project');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all ${
+                pinDropMode
+                  ? 'bg-amber-500 text-slate-950 shadow-lg ring-2 ring-amber-300'
+                  : 'bg-teal-500 hover:bg-teal-400 text-slate-950 shadow-md'
+              }`}
+            >
+              <Crosshair size={15} /> {pinDropMode ? 'Click Map...' : 'Pin on Map'}
+            </button>
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border ${
+                hudMode ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700' : 'bg-white border-slate-200 text-slate-700'
+              }`}
+            >
+              <Upload size={14} /> Import
+            </button>
+            <button
+              type="button"
+              onClick={exportGeoJSON}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border ${
+                hudMode ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700' : 'bg-white border-slate-200 text-slate-700'
+              }`}
+            >
+              <Download size={14} /> GeoJSON
+            </button>
+            <button
+              type="button"
+              onClick={exportDossierHtml}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border ${
+                hudMode ? 'bg-slate-800 border-slate-700 text-teal-300 hover:bg-slate-700' : 'bg-white border-slate-200 text-teal-700'
+              }`}
+            >
+              <FileDown size={14} /> Dossier
+            </button>
+            <button
+              type="button"
+              onClick={() => setHudMode(!hudMode)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border ${
+                hudMode ? 'bg-slate-800 border-teal-500/40 text-teal-300' : 'bg-slate-900 text-white border-slate-900'
+              }`}
+            >
+              <Eye size={14} /> {hudMode ? 'HUD Dark' : 'Daylight'}
+            </button>
+          </div>
+        </div>
+
+        {/* QUICK BUDGET LINE INSPECTOR (PASTE FROM BUDGET DOC -> INSTANT 3D SITE CHECK) */}
+        <form
+          onSubmit={handleQuickInspect}
+          className={`rounded-3xl p-4 border-2 ${
+            hudMode ? 'bg-slate-900/95 border-teal-500/40' : 'bg-teal-50/60 border-teal-300 shadow-sm'
+          }`}
+        >
+          <div className="flex items-center gap-2 mb-2.5">
+            <ClipboardPaste size={15} className="text-teal-400" />
+            <span className="text-xs font-black uppercase tracking-wider text-teal-400">
+              Quick Budget Line Inspector (Paste Project &amp; Location from Budget Document)
+            </span>
+          {inspection && <div className="my-2 rounded-lg border border-teal-700 p-3 text-xs">
+            <p>Budget row · {inspection.state || 'State unspecified'} · {inspection.year || 'Year unspecified'}</p>
+            <p>Approved allocation: ₦{Number(inspection.amount ?? 0).toLocaleString('en-NG')} · Released: ₦{Number(inspection.released ?? 0).toLocaleString('en-NG')}</p>
+            <p>Enter the project location or coordinates to check the map.</p>
+          </div>}
+          <p className="my-2 text-xs">Map observations and reported project status require independent field verification.</p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+            <input
+              type="text"
+              aria-label="Budget project name"
+              value={quickProjectName}
+              onChange={(e) => setQuickProjectName(e.target.value)}
+              placeholder="Paste project name (e.g. Renovation of GSS Rigasa Classrooms)"
+              className={`md:col-span-4 px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none focus:ring-2 focus:ring-teal-500 ${
+                hudMode ? 'bg-slate-950 border-slate-700 text-white placeholder:text-slate-500' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            />
+            <input
+              type="text"
+              aria-label="Project location or coordinates"
+              value={quickLocation}
+              onChange={(e) => setQuickLocation(e.target.value)}
+              placeholder="Paste location, school, ward, or GPS (e.g. Rigasa, Igabi, Kaduna)"
+              className={`md:col-span-4 px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none focus:ring-2 focus:ring-teal-500 ${
+                hudMode ? 'bg-slate-950 border-slate-700 text-white placeholder:text-slate-500' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+              required
+            />
+            <input
+              type="text"
+              aria-label="Approved budget amount in naira"
+              value={quickBudget}
+              onChange={(e) => setQuickBudget(e.target.value)}
+              placeholder="Budget Amount ₦ (optional)"
+              className={`md:col-span-2 px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none focus:ring-2 focus:ring-teal-500 ${
+                hudMode ? 'bg-slate-950 border-slate-700 text-white placeholder:text-slate-500' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            />
+            <button
+              type="submit"
+              disabled={inspectingSite}
+              className="md:col-span-2 py-2.5 px-4 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-black text-xs shadow-lg flex items-center justify-center gap-1.5 transition-all"
+            >
+              <Search size={14} /> {inspectingSite ? 'Flying in...' : 'Inspect in 3D'}
+            </button>
+          </div>
+
+          {inspectedSite && (
+            <div className="mt-3 p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-black text-amber-300" role="status">
+                  Active 3D Inspection: {inspectedSite.title}
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  {inspectedSite.locationSource}: {inspectedSite.locationText} ({inspectedSite.lat}, {inspectedSite.lng}) • {buildingCount} 3D buildings loaded
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCompareMode(!compareMode)}
+                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1"
+                >
+                  <Columns2 size={13} /> {compareMode ? 'Close Before/After' : 'Before / After Swipe'}
+                </button>
+                <button
+                  type="button"
+                  onClick={saveInspectedToProjects}
+                  className="px-3 py-1.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-black flex items-center gap-1"
+                >
+                  <Plus size={13} /> Save &amp; Track Project
+                </button>
+              </div>
+            </div>
+          )}
+        </form>
+
+        {/* STATE -> LGA -> WARD DRILLDOWN */}
+        <div
+          className={`rounded-2xl p-3.5 border grid grid-cols-1 md:grid-cols-3 gap-2.5 items-center ${
+            hudMode ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+          }`}
+        >
+          <div>
+            <label className="text-[10px] font-black uppercase tracking-wider text-teal-500 block mb-1">1. State</label>
+            <select
+              aria-label="Project state"
+                  value={activeState}
+              onChange={(e) => setActiveState(e.target.value)}
+              className={`w-full px-3 py-2 rounded-xl text-xs font-bold border outline-none cursor-pointer ${
+                hudMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}
+            >
+              <option value="">Select State</option>
+              {STATES.map((s) => (
+                <option key={s} value={s}>{s} State</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-[10px] font-black uppercase tracking-wider text-teal-500 block mb-1">
+              2. Local Government ({lgaList.length})
+            </label>
+            <select
+              aria-label="Local government area"
+                  value={activeLga}
+              onChange={(e) => {
+                setActiveLga(e.target.value);
+                setActiveWard('');
+              }}
+              className={`w-full px-3 py-2 rounded-xl text-xs font-bold border outline-none cursor-pointer ${
+                hudMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}
+            >
+              <option value="">{activeState ? `All LGAs in ${activeState}` : 'Select a State first'}</option>
+              {lgaList.map((l) => (
+                <option key={l} value={l}>{l}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-[10px] font-black uppercase tracking-wider text-teal-500 block mb-1">
+              3. Political Ward ({wardList.length})
+            </label>
+            <select
+              aria-label="Ward"
+                  value={activeWard}
+              onChange={(e) => setActiveWard(e.target.value)}
+              disabled={!activeLga}
+              className={`w-full px-3 py-2 rounded-xl text-xs font-bold border outline-none cursor-pointer disabled:opacity-50 ${
+                hudMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}
+            >
+              <option value="">{activeLga ? `All Wards in ${activeLga}` : 'Select an LGA first'}</option>
+              {wardList.map((w) => (
+                <option key={w} value={w}>{w}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* MAIN SPLIT: 3D SATELLITE VIEWPORT + SIDE INSPECTOR */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-8 space-y-3">
+            {/* 3D CAMERA & IMAGERY CONTROLS */}
+            <div
+              className={`rounded-2xl p-3 border flex flex-wrap items-center justify-between gap-2 ${
+                hudMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                {Object.entries(BASE_LAYERS).map(([key, cfg]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setBaseLayerKey(key)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                      baseLayerKey === key
+                        ? 'bg-teal-500 text-slate-950'
+                        : hudMode
+                        ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {cfg.name}
+                  </button>
+                ))}
+                {baseLayerKey === 'eox_s2' && (
+                  <select
+                    aria-label="Sentinel-2 composite year"
+                  value={eoxYear}
+                    onChange={(e) => setEoxYear(e.target.value)}
+                    className="px-2 py-1.5 rounded-lg bg-sky-500/20 border border-sky-500/40 text-sky-300 text-[11px] font-bold outline-none"
+                  >
+                    {['2025', '2024', '2023', '2022', '2021', '2020', '2019', '2018'].map((y) => (
+                      <option key={y} value={y} className="text-slate-900">{y}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIs3D(!is3D)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-black border ${
+                    is3D ? 'bg-teal-500/20 border-teal-500/50 text-teal-300' : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  <Box size={12} /> {is3D ? '3D Tilt On' : '2D Flat'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShow3DBuildings(!show3DBuildings)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                    show3DBuildings ? 'bg-amber-500/20 border-amber-500/50 text-amber-300' : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  3D Buildings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEnableTerrain(!enableTerrain)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                    enableTerrain ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-300' : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  <Mountain size={12} /> Terrain
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrbiting(!orbiting)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                    orbiting ? 'bg-teal-500 text-slate-950 border-teal-400' : 'bg-slate-800 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  <RotateCw size={12} className={orbiting ? 'animate-spin' : ''} /> 360° Orbit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLabels(!showLabels)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                    showLabels ? 'bg-slate-800 border-teal-500/40 text-teal-300' : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  Labels
+                </button>
+              </div>
+            </div>
+
+            {/* BEFORE / AFTER SWIPE + GRID3 OVERLAY BAR */}
+            <div
+              className={`rounded-2xl px-3.5 py-2.5 border flex flex-wrap items-center justify-between gap-2 ${
+                hudMode ? 'bg-slate-900/70 border-slate-800' : 'bg-white border-slate-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCompareMode(!compareMode)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
+                    compareMode
+                      ? 'bg-amber-500 text-slate-950 shadow-md'
+                      : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                  }`}
+                >
+                  <Columns2 size={14} /> {compareMode ? 'Exit Before / After Swipe' : 'Before / After Satellite Swipe'}
+                </button>
+                {compareMode && (
+                  <select
+                    aria-label="Esri Wayback release"
+                  value={waybackReleaseId}
+                    onChange={(e) => setWaybackReleaseId(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-bold outline-none"
+                  >
+                    {waybackReleases.map((r) => (
+                      <option key={r.id} value={r.id} className="text-slate-900">
+                        Release: {r.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => fetch3DBuildingsAt(cursorCoords.lat, cursorCoords.lng)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-teal-300 text-[11px] font-bold"
+                >
+                  Scan 3D Buildings Here
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold text-slate-400 mr-1">GRID3:</span>
+                <button
+                  type="button"
+                  onClick={() => setShowGrid3Layer((p) => ({ ...p, schools: !p.schools }))}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border ${
+                    showGrid3Layer.schools ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-400' : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  <School size={11} /> Schools
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGrid3Layer((p) => ({ ...p, health: !p.health }))}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border ${
+                    showGrid3Layer.health ? 'bg-rose-500/20 border-rose-500/50 text-rose-400' : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  <HeartPulse size={11} /> Clinics
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGrid3Layer((p) => ({ ...p, water: !p.water }))}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border ${
+                    showGrid3Layer.water ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-400' : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  <Droplets size={11} /> Water
+                </button>
+              </div>
+            </div>
+
+            {/* 3D SATELLITE VIEWPORT + SYNCED BEFORE/AFTER SWIPE OVERLAY */}
+            <div className="relative rounded-3xl overflow-hidden border border-slate-700/80 shadow-2xl h-[500px] md:h-[580px] select-none">
+              {/* MAIN 3D CURRENT MAP */}
+              <div ref={mainContainerRef} role="region" aria-label="Interactive project map" className={`w-full h-full ${pinDropMode ? 'cursor-crosshair' : ''}`} />
+
+              {/* SYNCED HISTORICAL WAYBACK "BEFORE" LAYER (CLIPPED BY SLIDER) */}
+              {compareMode && (
+                <>
+                  <div
+                    ref={beforeContainerRef}
+                    inert=""
+                    aria-hidden="true"
+                    className="absolute inset-0 pointer-events-none"
+                    style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
+                  />
+                  {/* VERTICAL DIVIDER LINE */}
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-teal-400 shadow-[0_0_12px_rgba(20,184,166,0.9)] pointer-events-none z-20"
+                    style={{ left: `${splitPct}%` }}
+                  />
+                  {/* LABELS FOR BEFORE & AFTER */}
+                  <div className="absolute top-14 left-14 z-20 bg-amber-500 text-slate-950 px-2.5 py-1 rounded-lg text-[11px] font-black shadow-lg pointer-events-none">
+                    BEFORE: Esri Wayback · Release {activeWaybackLabel} · Capture date unavailable
+                  </div>
+                  <div className="absolute top-14 right-4 z-20 bg-teal-500 text-slate-950 px-2.5 py-1 rounded-lg text-[11px] font-black shadow-lg pointer-events-none">
+                    AFTER: {BASE_LAYERS[baseLayerKey]?.name || "Selected basemap"} · Capture date unavailable
+                  </div>
+                  {/* DRAGGABLE RANGE SLIDER AT BOTTOM */}
+                  <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 bg-slate-950/90 border border-teal-500/50 px-4 py-2 rounded-2xl flex items-center gap-3 shadow-2xl w-[86%] max-w-md">
+                    <span className="text-[10px] font-black text-amber-300 shrink-0">BEFORE</span>
+                    <input
+                      type="range"
+                      aria-label="Before and after imagery split"
+                      min="5"
+                      max="95"
+                      value={splitPct}
+                      onChange={(e) => setSplitPct(Number(e.target.value))}
+                      className="w-full accent-teal-400 cursor-ew-resize"
+                    />
+                    <span className="text-[10px] font-black text-teal-300 shrink-0">AFTER</span>
+                  </div>
+                </>
+              )}
+
+              {/* HUD TELEMETRY BAR */}
+              <div className="pointer-events-none absolute top-3 left-14 z-20 flex flex-wrap items-center gap-2">
+                <div className="bg-slate-950/85 backdrop-blur border border-teal-500/40 text-teal-300 px-3 py-1 rounded-xl font-mono text-[11px] font-bold shadow-lg flex items-center gap-2">
+                  <Compass size={13} className="text-teal-400" />
+                  <span>
+                    {cursorCoords.lat.toFixed(4)}°N, {cursorCoords.lng.toFixed(4)}°E | Z{cursorCoords.zoom} | Tilt {cursorCoords.pitch}°
+                  </span>
+                </div>
+                {loadingGeo && (
+                  <div className="bg-slate-950/85 backdrop-blur border border-sky-500/40 text-sky-300 px-3 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1.5">
+                    <RefreshCw size={12} className="animate-spin" /> {loadingGeo}
+                  </div>
+                )}
+              </div>
+
+              {/* QUICK EXTERNAL 3D / STREET VIEW BAR */}
+              <div className="absolute bottom-4 right-3 z-20 flex items-center gap-1.5">
+                <a
+                  href={`https://earth.google.com/web/@${cursorCoords.lat},${cursorCoords.lng},220a,600d,35y,0h,60t,0r`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-slate-950/90 hover:bg-slate-900 text-teal-300 border border-teal-500/40 px-2.5 py-1.5 rounded-xl text-[11px] font-bold shadow-lg flex items-center gap-1"
+                >
+                  Google Earth 3D <ExternalLink size={11} />
+                </a>
+                <a
+                  href={`https://www.mapillary.com/app/?lat=${cursorCoords.lat}&lng=${cursorCoords.lng}&z=17`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-slate-950/90 hover:bg-slate-900 text-emerald-300 border border-emerald-500/40 px-2.5 py-1.5 rounded-xl text-[11px] font-bold shadow-lg flex items-center gap-1"
+                >
+                  Street Photos <ExternalLink size={11} />
+                </a>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT SIDEBAR: PROJECT INSPECTOR & LIST */}
+          <div className="lg:col-span-4 space-y-4">
+            {/* MINI KPI ROW */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className={`p-3 rounded-2xl border ${hudMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <p className="text-[9px] font-black uppercase text-slate-400">Projects</p>
+                <p className="text-lg font-black">{projects.length}</p>
+              </div>
+              <div className={`p-3 rounded-2xl border ${hudMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <p className="text-[9px] font-black uppercase text-slate-400">Approved</p>
+                <p className="text-lg font-black text-teal-400">{formatShortCurrency(stats.totalApproved)}</p>
+              </div>
+              <div className={`p-3 rounded-2xl border ${hudMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <p className="text-[9px] font-black uppercase text-slate-400">Red Flags</p>
+                <p className={`text-lg font-black ${stats.flaggedCount > 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+                  {stats.flaggedCount}
+                </p>
+              </div>
+            </div>
+
+            {selectedProject ? (
+              <div
+                className={`rounded-3xl p-5 border space-y-4 ${
+                  hudMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${STATUS_META[selectedProject.status]?.bg}`}>
+                      {STATUS_META[selectedProject.status]?.label}
+                    </span>
+                    <h3 className="font-black text-base mt-1.5 leading-snug">{selectedProject.title}</h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {selectedProject.state} State{selectedProject.lga ? `, ${selectedProject.lga} LGA` : ''}
+                      {selectedProject.ward ? ` (${selectedProject.ward} Ward)` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close project details"
+                    onClick={() => setSelectedId(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                {getRedFlags(selectedProject).length > 0 && (
+                  <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/40 text-red-300 space-y-1">
+                    <div className="text-xs font-black flex items-center gap-1.5">
+                      <ShieldAlert size={14} /> Red Flag Alert
+                    </div>
+                    {getRedFlags(selectedProject).map((f, i) => (
+                      <p key={i} className="text-[11px]">{f}</p>
+                    ))}
+                  </div>
+                )}
+
+                <div className={`p-3.5 rounded-2xl border ${hudMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <div className="flex justify-between text-xs font-bold mb-1">
+                    <span>Approved: {formatShortCurrency(selectedProject.approved)}</span>
+                    <span className="text-teal-400">Released: {formatShortCurrency(selectedProject.released)}</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-teal-400"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          selectedProject.approved > 0 ? (selectedProject.released / selectedProject.approved) * 100 : 0
+                        )}%`
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-400">Project Status:</label>
+                  <select
+                    aria-label="Reported project status"
+                    value={selectedProject.status}
+                    onChange={(e) => updateProject(selectedProject.id, { status: e.target.value })}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border outline-none ${
+                      hudMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    {Object.entries(STATUS_META).map(([k, v]) => (
+                      <option key={k} value={k}>{v.label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black flex items-center gap-1.5">
+                      <Sparkles size={13} className="text-teal-400" /> Evidence Checklist
+                    </span>
+                    <span className="text-xs font-black text-teal-400">
+                      {computeConfidence(selectedProject.checks)}%
+                    </span>
+                  </div>
+                  {[
+                    { key: 'structureVisible', label: 'Building or work visible in 3D / satellite view' },
+                    { key: 'waybackChange', label: 'Visible change observed in comparison imagery' },
+                    { key: 'notDuplicate', label: 'Checked nearby GRID3 / OSM facilities (not duplicate)' },
+                    { key: 'photoAttached', label: 'Field photo or document evidence attached' },
+                    { key: 'communityConfirmed', label: 'Community member confirmed on the ground' }
+                  ].map((item) => (
+                    <label
+                      key={item.key}
+                      className={`flex items-center gap-2.5 p-2 rounded-xl border text-xs cursor-pointer ${
+                        hudMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedProject.checks?.[item.key])}
+                        onChange={() => toggleProjectCheck(selectedProject.id, item.key)}
+                        className="rounded text-teal-500"
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => checkNearbyOsm(selectedProject.lat, selectedProject.lng)}
+                    disabled={loadingOsm}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+                  >
+                    <Search size={13} /> {loadingOsm ? 'Scanning...' : 'Nearby Facilities'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs font-bold"
+                  >
+                    <Camera size={13} /> Photo
+                  </button>
+                </div>
+
+                {nearbyOsm && (
+                  <div className={`p-3 rounded-xl border text-xs ${hudMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                    {nearbyOsm.error ? (
+                      <p className="text-amber-400">{nearbyOsm.error}</p>
+                    ) : (
+                      <>
+                        <p className="font-bold text-teal-400 mb-1">
+                          Found {nearbyOsm.count} facility(ies) within 2km:
+                        </p>
+                        {nearbyOsm.items.length === 0 ? (
+                          <p className="text-slate-400">No nearby schools, clinics, or wells were returned by the selected map sources within 2 km.</p>
+                        ) : (
+                          <ul className="space-y-1 text-[11px] text-slate-300">
+                            {nearbyOsm.items.map((it) => (
+                              <li key={it.id}>• {it.name} ({it.type})</li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {selectedProject.photos?.length > 0 && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {selectedProject.photos.map((ph) => (
+                      <img key={ph.id} src={ph.dataUrl} alt={ph.name} className="w-full h-16 object-cover rounded-xl border border-slate-700" />
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => deleteProject(selectedProject.id)}
+                  className="w-full py-2 rounded-xl border border-red-500/30 text-red-400 hover:bg-red-500/10 text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 size={13} /> Delete Project
+                </button>
+              </div>
+            ) : (
+              <div
+                className={`rounded-3xl p-5 border flex flex-col max-h-[530px] ${
+                  hudMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="font-black text-sm">Tracked Projects ({projects.length})</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        state: activeState,
+                        lga: activeLga,
+                        ward: activeWard,
+                        lat: cursorCoords.lat,
+                        lng: cursorCoords.lng
+                      }));
+                      setShowAddForm(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500 text-slate-950 text-[11px] font-black"
+                  >
+                    <Plus size={12} /> Add
+                  </button>
+                </div>
+
+                {nearbyOsm && !selectedProject && (
+                  <div className="mb-3 p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs">
+                    <p className="font-bold text-teal-400 mb-1">
+                      Nearby Mapped Facilities ({nearbyOsm.count || 0}):
+                    </p>
+                    {(nearbyOsm.items || []).slice(0, 4).map((it) => (
+                      <p key={it.id} className="text-[11px] text-slate-300">• {it.name} ({it.type})</p>
+                    ))}
+                  </div>
+                )}
+
+                {projects.length === 0 ? (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center py-10 px-3">
+                    <div className="w-12 h-12 rounded-2xl bg-teal-500/15 border border-teal-500/30 text-teal-400 flex items-center justify-center mb-3">
+                      <MapPin size={24} />
+                    </div>
+                    <h4 className="font-black text-sm">Paste a budget line above to inspect in 3D</h4>
+                    <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                      Enter any project name and location from a state budget PDF (for example, a school, clinic, or road in Kaduna) to zoom straight into 3D building view and swipe Before vs. After satellite imagery.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 overflow-y-auto pr-1">
+                    {projects.map((p) => {
+                      const flags = getRedFlags(p);
+                      const conf = computeConfidence(p.checks);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedId(p.id);
+                            setNearbyOsm(null);
+                            if (mapRef.current) {
+                              mapRef.current.flyTo({ center: [p.lng, p.lat], zoom: 17.8, pitch: is3D ? 60 : 0, bearing: -25, duration: 1100 });
+                            }
+                            fetch3DBuildingsAt(p.lat, p.lng);
+                          }}
+                          className={`w-full text-left p-3.5 rounded-2xl border transition-all ${
+                            hudMode
+                              ? 'bg-slate-950/70 border-slate-800 hover:border-teal-500/50'
+                              : 'bg-slate-50 border-slate-200 hover:border-teal-500'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${STATUS_META[p.status]?.bg}`}>
+                              {STATUS_META[p.status]?.label}
+                            </span>
+                            <span className="text-[10px] font-bold text-teal-400">{conf}% of evidence checks marked</span>
+                          </div>
+                          <p className="font-bold text-xs leading-snug">{p.title}</p>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {p.state}{p.lga ? ` • ${p.lga}` : ''}{p.ward ? ` • ${p.ward}` : ''}
+                          </p>
+                          <div className="flex items-center justify-between mt-2 text-[11px]">
+                            <span className="font-bold text-slate-300">{formatShortCurrency(p.approved)}</span>
+                            {flags.length > 0 && (
+                              <span className="inline-flex items-center gap-1 text-red-400 font-bold">
+                                <AlertTriangle size={11} /> {flags.length} {flags.length === 1 ? "flag" : "flags"}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ADD PROJECT MODAL */}
+      {showAddForm && (
+        <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[1200] flex items-center justify-center p-4">
+          <div className="bg-white text-slate-900 w-full max-w-xl rounded-[28px] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <MapPin size={18} className="text-teal-400" />
+                <h3 className="font-black text-base">Pin New Public Project (3D)</h3>
+              </div>
+              <button type="button" aria-label="Close project form" onClick={() => setShowAddForm(false)} className="p-1.5 hover:bg-white/10 rounded-xl">
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProject} className="p-6 space-y-3.5 overflow-y-auto">
+              <div>
+                <label className="text-xs font-bold text-slate-600 block mb-1">Project Title</label>
+                <input
+                  type="text"
+                  required
+                  aria-label="Project title"
+                  value={draft.title}
+                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                  placeholder="e.g. Construction of 6-Classroom Block at GSS Rigasa"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">Sector</label>
+                  <select
+                    aria-label="Project sector"
+                  value={draft.sector}
+                    onChange={(e) => setDraft({ ...draft, sector: e.target.value })}
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
+                  >
+                    {SECTORS.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">Status</label>
+                  <select
+                    aria-label="Reported status"
+                  value={draft.status}
+                    onChange={(e) => setDraft({ ...draft, status: e.target.value })}
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
+                  >
+                    {Object.entries(STATUS_META).map(([k, v]) => (
+                      <option key={k} value={k}>{v.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">State</label>
+                  <select
+                    aria-label="Project state"
+                  value={draft.state}
+                    onChange={(e) => setDraft({ ...draft, state: e.target.value })}
+                    required
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none"
+                  >
+                    <option value="" disabled>Select State</option>
+                    {STATES.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">LGA</label>
+                  <input
+                    type="text"
+                    aria-label="Project local government area"
+                  value={draft.lga}
+                    onChange={(e) => setDraft({ ...draft, lga: e.target.value })}
+                    placeholder="e.g. Igabi"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">Ward</label>
+                  <input
+                    type="text"
+                    aria-label="Project ward"
+                  value={draft.ward}
+                    onChange={(e) => setDraft({ ...draft, ward: e.target.value })}
+                    placeholder="e.g. Rigasa"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">Latitude</label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    aria-label="Project latitude"
+                  value={draft.lat}
+                    onChange={(e) => setDraft({ ...draft, lat: parseFloat(e.target.value) })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">Longitude</label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    aria-label="Project longitude"
+                  value={draft.lng}
+                    onChange={(e) => setDraft({ ...draft, lng: parseFloat(e.target.value) })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">Approved Budget (₦)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    aria-label="Approved budget in naira"
+                  value={draft.approved}
+                    onChange={(e) => setDraft({ ...draft, approved: Number(e.target.value) })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">Amount Released (₦)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    aria-label="Amount released in naira"
+                  value={draft.released}
+                    onChange={(e) => setDraft({ ...draft, released: Number(e.target.value) })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddForm(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black flex items-center gap-1.5"
+                >
+                  <CheckCircle2 size={14} className="text-teal-400" /> Save Project Pin
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

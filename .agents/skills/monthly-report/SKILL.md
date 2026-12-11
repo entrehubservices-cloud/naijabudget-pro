@@ -1,3 +1,8 @@
+---
+name: monthly-report
+description: Generate structured periodic performance reports comparing actuals against budget targets, period-over-period trends, utilization rates, and next-period action plans.
+---
+
 # Monthly Client Report (月次クライアントレポート)
 
 > Generate comprehensive monthly advertising performance report for client presentations — designed for client stakeholders and account directors.

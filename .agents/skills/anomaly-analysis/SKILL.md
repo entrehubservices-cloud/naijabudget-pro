@@ -1,3 +1,8 @@
+---
+name: anomaly-analysis
+description: Statistically detect anomalies, outliers, and abrupt shifts in time-series or budget execution metrics using z-score diagnostics, root-cause drilldown, and corrective action recommendations.
+---
+
 # CPA Anomaly Detection (媒体別CPA異常検知)
 
 > 媒体・キャンペーン・広告グループ単位でCPAの異常値を統計的に検出し、原因ドリルダウンと対応アクションを提示する異常検知スキル
