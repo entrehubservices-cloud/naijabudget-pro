@@ -463,6 +463,16 @@ const DynamicClassificationTable = ({ title, items, listKey, mdaId, parentAlloca
                       ) : (
                         <div><span className="text-slate-700 font-medium">{item.name || "Unnamed Item"}</span>{onInspect && item.name && <button type="button" className="block text-teal-800 underline" onClick={() => onInspect(item)}>Inspect on map</button>}</div>
                       )}
+                      {onInspect && isDataEntryMode && (
+                        <input
+                          type="text"
+                          aria-label={item.name ? 'Location for ' + item.name : 'Project location'}
+                          value={item.location ?? ''}
+                          onChange={e => onUpdate(mdaId, listKey, item.id, 'location', e.target.value)}
+                          className="mt-2 block w-full rounded border border-slate-300 px-2 py-1 text-sm focus-visible:outline-teal-600"
+                          placeholder="Town or coordinates"
+                        />
+                      )}
                     </td>
                     <td className="py-2 px-3">
                       <div className="flex flex-col gap-1">

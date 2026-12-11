@@ -1340,7 +1340,7 @@ export default function ProjectTracker({ inspection }) {
   return (
     <div className={`min-h-[calc(100vh-110px)] ${hudMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'} transition-colors`}>
       {toast && (
-        <div className="fixed top-24 right-6 z-[1000] bg-slate-900 text-teal-300 px-4 py-2.5 rounded-xl shadow-2xl border border-teal-500/40 text-xs font-bold">
+        <div role="status" className="fixed top-24 right-6 z-[1000] bg-slate-900 text-teal-300 px-4 py-2.5 rounded-xl shadow-2xl border border-teal-500/40 text-xs font-bold">
           {toast}
         </div>
       )}
@@ -1525,7 +1525,8 @@ export default function ProjectTracker({ inspection }) {
           <div>
             <label className="text-[10px] font-black uppercase tracking-wider text-teal-500 block mb-1">1. State</label>
             <select
-              value={activeState}
+              aria-label="Project state"
+                  value={activeState}
               onChange={(e) => setActiveState(e.target.value)}
               className={`w-full px-3 py-2 rounded-xl text-xs font-bold border outline-none cursor-pointer ${
                 hudMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
@@ -1542,7 +1543,8 @@ export default function ProjectTracker({ inspection }) {
               2. Local Government ({lgaList.length})
             </label>
             <select
-              value={activeLga}
+              aria-label="Local government area"
+                  value={activeLga}
               onChange={(e) => {
                 setActiveLga(e.target.value);
                 setActiveWard('');
@@ -1562,7 +1564,8 @@ export default function ProjectTracker({ inspection }) {
               3. Political Ward ({wardList.length})
             </label>
             <select
-              value={activeWard}
+              aria-label="Ward"
+                  value={activeWard}
               onChange={(e) => setActiveWard(e.target.value)}
               disabled={!activeLga}
               className={`w-full px-3 py-2 rounded-xl text-xs font-bold border outline-none cursor-pointer disabled:opacity-50 ${
@@ -1605,7 +1608,8 @@ export default function ProjectTracker({ inspection }) {
                 ))}
                 {baseLayerKey === 'eox_s2' && (
                   <select
-                    value={eoxYear}
+                    aria-label="Sentinel-2 composite year"
+                  value={eoxYear}
                     onChange={(e) => setEoxYear(e.target.value)}
                     className="px-2 py-1.5 rounded-lg bg-sky-500/20 border border-sky-500/40 text-sky-300 text-[11px] font-bold outline-none"
                   >
@@ -1685,13 +1689,14 @@ export default function ProjectTracker({ inspection }) {
                 </button>
                 {compareMode && (
                   <select
-                    value={waybackReleaseId}
+                    aria-label="Esri Wayback release"
+                  value={waybackReleaseId}
                     onChange={(e) => setWaybackReleaseId(e.target.value)}
                     className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-bold outline-none"
                   >
                     {waybackReleases.map((r) => (
                       <option key={r.id} value={r.id} className="text-slate-900">
-                        Before Year: {r.label}
+                        Release: {r.label}
                       </option>
                     ))}
                   </select>
@@ -1857,6 +1862,7 @@ export default function ProjectTracker({ inspection }) {
                   </div>
                   <button
                     type="button"
+                    aria-label="Close project details"
                     onClick={() => setSelectedId(null)}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
                   >
@@ -2108,7 +2114,7 @@ export default function ProjectTracker({ inspection }) {
                 <MapPin size={18} className="text-teal-400" />
                 <h3 className="font-black text-base">Pin New Public Project (3D)</h3>
               </div>
-              <button type="button" onClick={() => setShowAddForm(false)} className="p-1.5 hover:bg-white/10 rounded-xl">
+              <button type="button" aria-label="Close project form" onClick={() => setShowAddForm(false)} className="p-1.5 hover:bg-white/10 rounded-xl">
                 <X size={18} />
               </button>
             </div>
@@ -2119,6 +2125,7 @@ export default function ProjectTracker({ inspection }) {
                 <input
                   type="text"
                   required
+                  aria-label="Project title"
                   value={draft.title}
                   onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                   placeholder="e.g. Construction of 6-Classroom Block at GSS Rigasa"
@@ -2130,7 +2137,8 @@ export default function ProjectTracker({ inspection }) {
                 <div>
                   <label className="text-xs font-bold text-slate-600 block mb-1">Sector</label>
                   <select
-                    value={draft.sector}
+                    aria-label="Project sector"
+                  value={draft.sector}
                     onChange={(e) => setDraft({ ...draft, sector: e.target.value })}
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
                   >
@@ -2142,7 +2150,8 @@ export default function ProjectTracker({ inspection }) {
                 <div>
                   <label className="text-xs font-bold text-slate-600 block mb-1">Status</label>
                   <select
-                    value={draft.status}
+                    aria-label="Reported status"
+                  value={draft.status}
                     onChange={(e) => setDraft({ ...draft, status: e.target.value })}
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
                   >
@@ -2157,7 +2166,8 @@ export default function ProjectTracker({ inspection }) {
                 <div>
                   <label className="text-xs font-bold text-slate-600 block mb-1">State</label>
                   <select
-                    value={draft.state}
+                    aria-label="Project state"
+                  value={draft.state}
                     onChange={(e) => setDraft({ ...draft, state: e.target.value })}
                     required
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none"
@@ -2172,7 +2182,8 @@ export default function ProjectTracker({ inspection }) {
                   <label className="text-xs font-bold text-slate-600 block mb-1">LGA</label>
                   <input
                     type="text"
-                    value={draft.lga}
+                    aria-label="Project local government area"
+                  value={draft.lga}
                     onChange={(e) => setDraft({ ...draft, lga: e.target.value })}
                     placeholder="e.g. Igabi"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none"
@@ -2182,7 +2193,8 @@ export default function ProjectTracker({ inspection }) {
                   <label className="text-xs font-bold text-slate-600 block mb-1">Ward</label>
                   <input
                     type="text"
-                    value={draft.ward}
+                    aria-label="Project ward"
+                  value={draft.ward}
                     onChange={(e) => setDraft({ ...draft, ward: e.target.value })}
                     placeholder="e.g. Rigasa"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none"
@@ -2197,7 +2209,8 @@ export default function ProjectTracker({ inspection }) {
                     type="number"
                     step="any"
                     required
-                    value={draft.lat}
+                    aria-label="Project latitude"
+                  value={draft.lat}
                     onChange={(e) => setDraft({ ...draft, lat: parseFloat(e.target.value) })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono outline-none"
                   />
@@ -2208,7 +2221,8 @@ export default function ProjectTracker({ inspection }) {
                     type="number"
                     step="any"
                     required
-                    value={draft.lng}
+                    aria-label="Project longitude"
+                  value={draft.lng}
                     onChange={(e) => setDraft({ ...draft, lng: parseFloat(e.target.value) })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono outline-none"
                   />
@@ -2221,7 +2235,8 @@ export default function ProjectTracker({ inspection }) {
                   <input
                     type="number"
                     min="0"
-                    value={draft.approved}
+                    aria-label="Approved budget in naira"
+                  value={draft.approved}
                     onChange={(e) => setDraft({ ...draft, approved: Number(e.target.value) })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
                   />
@@ -2231,7 +2246,8 @@ export default function ProjectTracker({ inspection }) {
                   <input
                     type="number"
                     min="0"
-                    value={draft.released}
+                    aria-label="Amount released in naira"
+                  value={draft.released}
                     onChange={(e) => setDraft({ ...draft, released: Number(e.target.value) })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
                   />
