@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import ProjectTracker from './ProjectTracker';
 
-const mapScriptUrl = 'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js';
+import mapScriptUrl from 'maplibre-gl/dist/maplibre-gl.js?url';
 let mapScript;
 
 function loadMapScript() {
