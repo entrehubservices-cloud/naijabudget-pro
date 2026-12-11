@@ -812,6 +812,8 @@ export default function ProjectTracker({ inspection }) {
 
       if (inspectMarkerRef.current) inspectMarkerRef.current.remove();
       const el = document.createElement('div');
+      el.setAttribute('role', 'img');
+      el.setAttribute('aria-label', 'Inspected project location');
       el.style.cssText =
         'width:22px;height:22px;border-radius:9999px;background:#f59e0b;border:3px solid #ffffff;box-shadow:0 0 0 6px rgba(245,158,11,0.38),0 4px 14px rgba(0,0,0,0.6);';
       if (window.maplibregl) {
@@ -1077,7 +1079,9 @@ export default function ProjectTracker({ inspection }) {
       const isSel = p.id === selectedId;
       const size = isSel ? 20 : 14;
 
-      const el = document.createElement('div');
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.setAttribute('aria-label', p.title + ' (' + meta.label + ')');
       el.title = `${p.title} (${meta.label})`;
       el.style.cssText = `width:${size}px;height:${size}px;border-radius:9999px;background:${meta.color};border:3px solid #ffffff;cursor:pointer;box-shadow:0 0 0 ${
         isSel ? '5px rgba(20,184,166,0.45)' : '1px rgba(15,23,42,0.5)'
