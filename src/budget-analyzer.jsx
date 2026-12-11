@@ -505,7 +505,7 @@ export default function BudgetAnalyzerApp({ sample = false, onInspect }) {
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem(USER_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
+      return sample ? { name: 'Sample workspace' } : saved ? JSON.parse(saved) : null;
     } catch {
       return null;
     }
@@ -921,6 +921,7 @@ export default function BudgetAnalyzerApp({ sample = false, onInspect }) {
     reader.onload = (evt) => {
       try {
         const parsed = JSON.parse(evt.target.result);
+        if (parsed?.dataOrigin === 'fictional_sample') throw new Error('Sample export');
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
           !['draft', 'proposed', 'approved'].every(stage => {
             const data = parsed.budgetData?.[stage];
@@ -1382,14 +1383,15 @@ export default function BudgetAnalyzerApp({ sample = false, onInspect }) {
             <UserCheck size={36} className="text-teal-600" />
           </div>
           <h2 className="text-3xl font-black text-slate-800 mb-3 text-center">
-            Welcome, {user.name.split(' ')[0]}
+            Welcome, {(user?.name || 'Analyst').split(' ')[0]}
           </h2>
           <p className="text-slate-500 max-w-lg text-center text-base mb-8 leading-relaxed">
             Choose a <span className="font-bold text-slate-700">State</span> and <span className="font-bold text-slate-700">Year</span> at the top to begin entering live budget data, or import a saved workspace file below.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
-              onClick={() => fileInputRef.current?.click()}
+              disabled={sample}
+                onClick={() => fileInputRef.current?.click()}
               className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-bold text-sm shadow-lg transition-all flex items-center gap-2"
             >
               <Upload size={16} className="text-teal-400" /> Import Saved File
@@ -1457,6 +1459,7 @@ export default function BudgetAnalyzerApp({ sample = false, onInspect }) {
                 <Upload size={15} />
               </button>
               <button
+                disabled={sample}
                 onClick={resetWorkspace}
                 title="Clear Workspace"
                 className="p-2.5 bg-white border border-slate-200 text-slate-500 hover:text-red-600 rounded-xl transition-all shadow-sm"
@@ -1474,7 +1477,7 @@ export default function BudgetAnalyzerApp({ sample = false, onInspect }) {
                 onClick={() => setIsDataEntryMode(!isDataEntryMode)}
                 className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all shadow-sm ${isDataEntryMode ? 'bg-teal-50 border border-teal-200 text-teal-700' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
               >
-                {isDataEntryMode ? <><Save size={15} /> Edit Mode</> : <><Eye size={15} /> View Mode</>}
+                {isDataEntryMode ? <><Save size={15} /> Finish editing</> : <><Eye size={15} /> Edit figures</>}
               </button>
             </div>
           </div>
@@ -2854,7 +2857,7 @@ function VerifyDataModal({ onClose, onRetry, loading, result, error, activeState
                     </p>
                     <p className="text-sm mt-1 leading-relaxed">{result.summary}</p>
                     {result.source && (
-                      <p className="text-xs font-semibold opacity-75 mt-1.5">Reference: {result.source}</p>
+                      <p className="text-xs font-semibold opacity-75 mt-1.5">Reference: {result.source}{result.sourceUrl && <> · <a className="underline" href={result.sourceUrl} target="_blank" rel="noreferrer">Open government source</a></>}</p>
                     )}
                   </div>
                 </div>

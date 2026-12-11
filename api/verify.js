@@ -120,6 +120,13 @@ const PUBLISHED_STATE_BUDGETS = {
   }
 };
 
+const sourceLinks = {
+  'Kaduna:2026': 'https://kdsg.gov.ng/uba-sani-signs-2026-budget-education-takes-lions-share/',
+  'Kaduna:2025': 'https://kdsg.gov.ng/wpfd_file/kaduna-state-2025-appropriation-law-2/',
+  'Lagos:2025': 'https://lagosstate.gov.ng/news/all/view/67801b64db5e7ef4cd952303',
+  'Lagos:2024': 'https://mepb.lagosstate.gov.ng/assets/Y-2024-Appropriation-law-in-Published-NCoA-format-CQDxV59L.pdf',
+};
+
 const compareMetric = (label, enteredVal, verifiedVal) => {
   if (verifiedVal === undefined || verifiedVal === null) return null;
   const entered = Number(enteredVal || 0);
@@ -214,6 +221,7 @@ export default async function handler(req, res) {
       year,
       overallStatus,
       source: record.source,
+      sourceUrl: sourceLinks[`${state}:${year}`] ?? null,
       method,
       matchedCount,
       totalChecked: comparisons.length,
