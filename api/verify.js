@@ -120,63 +120,6 @@ const PUBLISHED_STATE_BUDGETS = {
   }
 };
 
-const fetchWithTimeout = async (url, options = {}, timeoutMs = 5500) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-};
-
-const extractNairaAmounts = (text) => {
-  if (!text) return [];
-  const regex = /(?:₦|NGN|N)\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(trillion|billion|trn|bn|b|t)\b/gi;
-  const results = [];
-  let match;
-  while ((match = regex.exec(text)) !== null) {
-    const rawNum = parseFloat(match[1].replace(/,/g, ""));
-    if (isNaN(rawNum) || rawNum <= 0) continue;
-    const unit = (match[2] || "").toLowerCase();
-    let value = rawNum;
-    if (unit === "trillion" || unit === "trn" || unit === "t") value = rawNum * 1e12;
-    else if (unit === "billion" || unit === "bn" || unit === "b") value = rawNum * 1e9;
-    if (value >= 5e10 && value <= 1.5e13) {
-      results.push({ raw: match[0].trim(), value });
-    }
-  }
-  return results;
-};
-
-// Live web extraction fallback for states/years not in the published index
-const extractLiveFromWeb = async (state, year) => {
-  try {
-    const query = `"${state} State" ${year} approved budget Nigeria billion OR trillion`;
-    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-    const res = await fetchWithTimeout(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept": "text/html"
-      }
-    }, 5500);
-    if (!res.ok) return null;
-    const html = await res.text();
-    const amounts = extractNairaAmounts(html);
-    if (amounts.length === 0) return null;
-
-    // Take the most frequently mentioned or median realistic budget figure
-    const sorted = amounts.map(a => a.value).sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)];
-    return {
-      source: `Public web reports for ${state} State (${year})`,
-      totalBudget: median
-    };
-  } catch {
-    return null;
-  }
-};
-
 const compareMetric = (label, enteredVal, verifiedVal) => {
   if (verifiedVal === undefined || verifiedVal === null) return null;
   const entered = Number(enteredVal || 0);
@@ -221,14 +164,10 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Please select a state and year before verifying." });
     }
 
-    // 1. Look up published state record first, then fall back to live web extraction
-    let record = PUBLISHED_STATE_BUDGETS[state]?.[year] || null;
-    let method = "Published State Records";
-
-    if (!record) {
-      record = await extractLiveFromWeb(state, year);
-      method = "Live Web Extraction";
-    }
+    const record = Object.hasOwn(PUBLISHED_STATE_BUDGETS, state) && /^[0-9]{4}$/.test(year)
+      ? PUBLISHED_STATE_BUDGETS[state][year]
+      : undefined;
+    const method = "Curated approved budget records";
 
     if (!record) {
       return res.status(200).json({
@@ -238,7 +177,7 @@ export default async function handler(req, res) {
         overallStatus: "no_data",
         source: "Public Budget Records",
         method,
-        summary: `No published figures were found online for ${state} State in ${year} yet. Once official numbers are published, verification will compare them automatically.`,
+        summary: `The curated reference dataset has no approved budget figures for ${state} (${year}).`,
         comparisons: []
       });
     }
@@ -260,10 +199,10 @@ export default async function handler(req, res) {
 
     if (matchedCount === comparisons.length) {
       overallStatus = "verified";
-      summary = `All ${comparisons.length} checked figures for ${state} State (${year}) match official published records.`;
+      summary = `All ${comparisons.length} checked figures for ${state} State (${year}) are within 3% of the curated reference figures.`;
     } else if (matchedCount + closeCount === comparisons.length) {
       overallStatus = "close";
-      summary = `${matchedCount} of ${comparisons.length} figures match exactly, and ${closeCount} ${closeCount === 1 ? "is" : "are"} within 10% of published records for ${state} State (${year}).`;
+      summary = `${matchedCount} of ${comparisons.length} figures are within 3%, and ${closeCount} ${closeCount === 1 ? "is" : "are"} within 10% of published records for ${state} State (${year}).`;
     } else {
       overallStatus = "mismatch";
       summary = `${mismatchCount} of ${comparisons.length} figures differ from published records for ${state} State (${year}). Review the comparison table below to see where the numbers differ.`;

@@ -80,7 +80,6 @@ import {
 } from './report-generator';
 
 // --- CONFIG ---
-const ENV_GEMINI_KEY = import.meta.env?.VITE_GEMINI_API_KEY || "";
 const STORAGE_KEY = "naijabudget_pro_workspace_v3";
 const USER_STORAGE_KEY = "naijabudget_user_v2";
 const BRAND_STORAGE_KEY = "naijabudget_org_brand_v1";
@@ -514,7 +513,7 @@ export default function BudgetAnalyzerApp() {
   const [activeState, setActiveState] = useState('');
   const [activeYear, setActiveYear] = useState('');
   const [currentTab, setCurrentTab] = useState('state_summary');
-  const [isDataEntryMode, setIsDataEntryMode] = useState(true);
+  const [isDataEntryMode, setIsDataEntryMode] = useState(false);
 
   const [trendStartYear, setTrendStartYear] = useState('');
   const [trendEndYear, setTrendEndYear] = useState('');
@@ -539,7 +538,7 @@ export default function BudgetAnalyzerApp() {
   const [aiLoading, setAiLoading] = useState(false);
   const [userApiKey, setUserApiKey] = useState(() => {
     try {
-      return localStorage.getItem('naijabudget_gemini_key') || '';
+      return sessionStorage.getItem('naijabudget_gemini_key') || '';
     } catch {
       return '';
     }
@@ -575,7 +574,7 @@ export default function BudgetAnalyzerApp() {
   const [verifyError, setVerifyError] = useState('');
 
   const fileInputRef = useRef(null);
-  const effectiveApiKey = userApiKey || ENV_GEMINI_KEY;
+  const effectiveApiKey = userApiKey;
 
   useEffect(() => {
     try {
@@ -885,6 +884,20 @@ export default function BudgetAnalyzerApp() {
     reader.onload = (evt) => {
       try {
         const parsed = JSON.parse(evt.target.result);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+          !['draft', 'proposed', 'approved'].every(stage => {
+            const data = parsed.budgetData?.[stage];
+            return data && typeof data === 'object' && !Array.isArray(data) &&
+              Object.keys(INITIAL_BUDGET).every(field => Number.isFinite(data[field]));
+          }) ||
+          !Array.isArray(parsed.mdas) ||
+          parsed.mdas.some(mda => !mda || typeof mda !== 'object' || Array.isArray(mda)) ||
+          (parsed.analyticsCharts !== undefined && (!Array.isArray(parsed.analyticsCharts) ||
+            parsed.analyticsCharts.some(chart => !chart || typeof chart !== 'object' || Array.isArray(chart)))) ||
+          (parsed.activeState && !STATES.includes(parsed.activeState)) ||
+          (parsed.activeYear && !FISCAL_YEARS.some(year => String(year) === String(parsed.activeYear)))) {
+          throw new Error('Invalid workspace');
+        }
         if (parsed.activeState) setActiveState(parsed.activeState);
         if (parsed.activeYear) setActiveYear(String(parsed.activeYear));
         if (parsed.budgetData) setBudgetData(parsed.budgetData);
@@ -896,7 +909,7 @@ export default function BudgetAnalyzerApp() {
         if (parsed.analyticsCharts) setAnalyticsCharts(parsed.analyticsCharts);
         notify("Imported saved workspace data");
       } catch {
-        notify("Could not read that JSON file");
+        notify("Could not import that workspace. Choose a valid NaijaBudget JSON export.");
       }
     };
     reader.readAsText(file);
@@ -1028,8 +1041,9 @@ export default function BudgetAnalyzerApp() {
   const saveApiKey = (val) => {
     setUserApiKey(val);
     try {
-      if (val) localStorage.setItem('naijabudget_gemini_key', val);
-      else localStorage.removeItem('naijabudget_gemini_key');
+      if (val) sessionStorage.setItem('naijabudget_gemini_key', val);
+      else sessionStorage.removeItem('naijabudget_gemini_key');
+      localStorage.removeItem('naijabudget_gemini_key');
     } catch {
       // ignore
     }
@@ -1047,6 +1061,12 @@ export default function BudgetAnalyzerApp() {
 
     if (!effectiveApiKey) {
       await new Promise(resolve => setTimeout(resolve, 350));
+      runLocal();
+      setAiLoading(false);
+      return;
+    }
+
+    if (!window.confirm('Send the selected state, fiscal year, budget totals, fiscal indicators, and ministry names, allocations, and releases to Google Gemini?')) {
       runLocal();
       setAiLoading(false);
       return;
@@ -1373,7 +1393,7 @@ export default function BudgetAnalyzerApp() {
                 onClick={verifyBudgetOnline}
                 className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black transition-all shadow-md"
               >
-                <Globe size={15} /> Verify Online
+                <Globe size={15} /> Compare with published figures
               </button>
               <button
                 onClick={() => setShowDownloadModal(true)}
@@ -2069,7 +2089,7 @@ export default function BudgetAnalyzerApp() {
             {showKeyInput && (
               <div className="px-6 py-4 bg-slate-800 text-white border-b border-slate-700 shrink-0">
                 <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1.5">
-                  Optional Gemini API Key (saved only in your browser)
+                  Optional Gemini API key (stored for this tab session)
                 </label>
                 <input
                   type="password"

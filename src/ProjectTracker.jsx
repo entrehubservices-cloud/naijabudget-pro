@@ -1750,7 +1750,7 @@ export default function ProjectTracker() {
                     BEFORE: {activeWaybackLabel}
                   </div>
                   <div className="absolute top-14 right-4 z-20 bg-teal-500 text-slate-950 px-2.5 py-1 rounded-lg text-[11px] font-black shadow-lg pointer-events-none">
-                    AFTER: Current 2026
+                    AFTER: Capture date unavailable
                   </div>
                   {/* DRAGGABLE RANGE SLIDER AT BOTTOM */}
                   <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 bg-slate-950/90 border border-teal-500/50 px-4 py-2 rounded-2xl flex items-center gap-3 shadow-2xl w-[86%] max-w-md">

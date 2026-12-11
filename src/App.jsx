@@ -1,35 +1,13 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { LayoutDashboard, FileSpreadsheet, Satellite } from 'lucide-react';
-import BudgetAnalyzerApp from './budget-analyzer';
 import SignInScreen from './SignInScreen';
-import QuarterlyBPR from './QuarterlyBPR';
 
-const ProjectTracker = lazy(() => import('./ProjectTracker'));
+const BudgetAnalyzerApp = lazy(() => import('./budget-analyzer'));
+const QuarterlyBPR = lazy(() => import('./QuarterlyBPR'));
+
+const ProjectTracker = lazy(() => import('./EagleEye'));
 
 const USER_STORAGE_KEY = 'naijabudget_user_v2';
-const WORKSPACE_STORAGE_KEY = 'naijabudget_pro_workspace_v3';
-
-// Ensure fresh sessions always start with "Select State" and "Select Year" rather than restoring an old default
-function clearSavedDefaultSelection() {
-  try {
-    if (sessionStorage.getItem('nbp_selection_cleared_v1')) return;
-    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && (parsed.activeState || parsed.activeYear)) {
-        parsed.activeState = '';
-        parsed.activeYear = '';
-        localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(parsed));
-      }
-    }
-    sessionStorage.setItem('nbp_selection_cleared_v1', '1');
-  } catch {
-    // ignore
-  }
-}
-
-clearSavedDefaultSelection();
-
 export default function App() {
   const [activeSuite, setActiveSuite] = useState('analyzer');
   const [user, setUser] = useState(() => {
@@ -77,8 +55,6 @@ export default function App() {
   const handleSignIn = (profile) => {
     try {
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(profile));
-      sessionStorage.removeItem('nbp_selection_cleared_v1');
-      clearSavedDefaultSelection();
     } catch {
       // ignore
     }
@@ -134,21 +110,13 @@ export default function App() {
         </div>
       </nav>
 
-      <div className="flex-1">
-        {activeSuite === 'analyzer' && <BudgetAnalyzerApp />}
-        {activeSuite === 'bpr' && <QuarterlyBPR />}
-        {activeSuite === 'eagle_eye' && (
-          <Suspense
-            fallback={
-              <div className="min-h-[60vh] flex items-center justify-center bg-slate-950 text-teal-400 text-sm font-bold">
-                Loading Eagle Eye 3D Satellite Map...
-              </div>
-            }
-          >
-            <ProjectTracker />
-          </Suspense>
-        )}
-      </div>
+      <main className="flex-1">
+        <Suspense fallback={<p role="status" className="p-8 text-center">Loading workspace…</p>}>
+          {activeSuite === 'analyzer' && <BudgetAnalyzerApp />}
+          {activeSuite === 'bpr' && <QuarterlyBPR />}
+          {activeSuite === 'eagle_eye' && <ProjectTracker />}
+        </Suspense>
+      </main>
     </div>
   );
 }
