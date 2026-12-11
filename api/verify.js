@@ -49,9 +49,9 @@ const PUBLISHED_STATE_BUDGETS = {
   "Kano": {
     "2025": {
       source: "Kano State 2025 Approved Appropriation Law",
-      totalBudget: 719755000000,
-      capitalExpenditure: 457084000000,
-      recurrentExpenditure: 262671000000
+      totalBudget: 719755417663,
+      capitalExpenditure: 457084757100.35,
+      recurrentExpenditure: 262670660562.65
     }
   },
   "Rivers": {
@@ -65,9 +65,9 @@ const PUBLISHED_STATE_BUDGETS = {
   "Ogun": {
     "2025": {
       source: "Ogun State 2025 Approved Appropriation Law",
-      totalBudget: 1054542000000,
-      capitalExpenditure: 600980000000,
-      recurrentExpenditure: 453562000000
+      totalBudget: 1054542020148.07,
+      capitalExpenditure: 599989778219.70,
+      recurrentExpenditure: 454552241928.37
     }
   },
   "Oyo": {
@@ -97,17 +97,17 @@ const PUBLISHED_STATE_BUDGETS = {
   "Edo": {
     "2025": {
       source: "Edo State 2025 Approved Appropriation Law",
-      totalBudget: 675220000000,
-      capitalExpenditure: 450000000000,
-      recurrentExpenditure: 225220000000
+      totalBudget: 675220058858.52,
+      capitalExpenditure: 450689236757.44,
+      recurrentExpenditure: 224530822101.08
     }
   },
   "Enugu": {
     "2025": {
       source: "Enugu State 2025 Approved Appropriation Law",
       totalBudget: 971084000000,
-      capitalExpenditure: 837945000000,
-      recurrentExpenditure: 133139000000
+      capitalExpenditure: 837944000000,
+      recurrentExpenditure: 133140000000
     }
   },
   "FCT": {
@@ -131,6 +131,10 @@ const lagos2024Document = 'https://mepb.lagosstate.gov.ng/assets/Y-2024-Appropri
 const lagos2025Document = 'https://lagosmepb.org/wp-content/uploads/Lagos-State-Y2025-Budget-NCOA-1.pdf';
 const kaduna2026Document = 'https://pbc.kdsg.gov.ng/download/kaduna-state-2026-appropriation-law/';
 const pageCitations = {
+  'Kano:2025': { document: 'https://budget.kn.gov.ng/wp-content/uploads/2025/01/KANO-STATE-2025-APPROVED-BUDGET.pdf', pdf: true, pages: { totalBudget: 21, capitalExpenditure: 21, recurrentExpenditure: 21 } },
+  'Ogun:2025': { document: 'https://api.ogunstate.gov.ng/archive/OGUNStateFY2025BudgetPublicationV4.pdf', pdf: true, pages: { totalBudget: 4, capitalExpenditure: 4, recurrentExpenditure: 4 } },
+  'Edo:2025': { document: 'https://edostate.gov.ng/wp-content/uploads/2025/01/Edo_State_FY_2025_Approved-Budget_Print_version_Final-1.pdf', pdf: true, pages: { totalBudget: 4, capitalExpenditure: 4, recurrentExpenditure: 4 } },
+  'Enugu:2025': { document: 'https://s3.eu-west-2.amazonaws.com/openstates.ng.storage/documents/dataset_ENUGU%20STATE%20APPROVED%20BUDGET%20FOR%20THE%20YEAR%202025.pdf', pdf: true, pages: { totalBudget: 671, recurrentExpenditure: 671 } },
   'Kaduna:2026': { document: kaduna2026Document, pages: { totalBudget: 3, capitalExpenditure: 9, recurrentExpenditure: 9 } },
   'Lagos:2024': { document: lagos2024Document, pdf: true, pages: { totalBudget: 19, capitalExpenditure: 19, recurrentExpenditure: 19 } },
   'Lagos:2025': { document: lagos2025Document, pdf: true, pages: { totalBudget: 6, capitalExpenditure: 6, recurrentExpenditure: 6, igr: 6, faac: 6 } },
