@@ -17,7 +17,7 @@ function loadMapScript() {
   return mapScript;
 }
 
-export default function EagleEye() {
+export default function EagleEye({ inspection }) {
   const [status, setStatus] = useState('loading');
   useEffect(() => {
     let mounted = true;
@@ -28,7 +28,7 @@ export default function EagleEye() {
     return () => { mounted = false; };
   }, []);
 
-  if (status === 'ready') return <ProjectTracker />;
+  if (status === 'ready') return <ProjectTracker inspection={inspection} />;
   return (
     <p role={status === 'error' ? 'alert' : 'status'} className="p-8 text-center">
       {status === 'error' ? 'The map could not load. Check your connection and reload the page.' : 'Loading the Eagle Eye map…'}

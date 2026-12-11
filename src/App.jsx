@@ -9,6 +9,9 @@ const ProjectTracker = lazy(() => import('./EagleEye'));
 
 const USER_STORAGE_KEY = 'naijabudget_user_v2';
 export default function App() {
+  const [sample, setSample] = useState(false);
+  const [inspection, setInspection] = useState(null);
+  const openInspection = entry => { setInspection(entry); setActiveSuite('eagle_eye'); };
   const [activeSuite, setActiveSuite] = useState('analyzer');
   const [user, setUser] = useState(() => {
     try {
@@ -24,6 +27,8 @@ export default function App() {
     localStorage.removeItem = (key) => {
       origRemoveItem(key);
       if (key === USER_STORAGE_KEY) {
+        setSample(false);
+        setInspection(null);
         setUser(null);
       }
     };
@@ -62,16 +67,17 @@ export default function App() {
   };
 
   if (!user) {
-    return <SignInScreen onSignIn={handleSignIn} />;
+    return <SignInScreen onSignIn={handleSignIn} onSample={() => { setSample(true); setActiveSuite('analyzer'); setUser({ name: 'Sample workspace' }); }} />;
   }
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
-      <nav className="bg-slate-950 text-white border-b border-slate-800 print:hidden">
+      <nav aria-label="Budget tools" className="bg-slate-950 text-white border-b border-slate-800 print:hidden">
         <div className="max-w-7xl mx-auto px-3 md:px-6 py-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              aria-current={activeSuite === 'analyzer' ? 'page' : undefined}
               onClick={() => setActiveSuite('analyzer')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${
                 activeSuite === 'analyzer'
@@ -79,10 +85,11 @@ export default function App() {
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <LayoutDashboard size={14} /> Budget Analyzer
+              <LayoutDashboard size={14} /> Overview
             </button>
             <button
               type="button"
+              disabled={sample} aria-current={activeSuite === 'bpr' ? 'page' : undefined}
               onClick={() => setActiveSuite('bpr')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${
                 activeSuite === 'bpr'
@@ -90,10 +97,11 @@ export default function App() {
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <FileSpreadsheet size={14} /> Quarterly Execution (NCOA)
+              <FileSpreadsheet size={14} /> Quarterly performance
             </button>
             <button
               type="button"
+              disabled={sample} aria-current={activeSuite === 'eagle_eye' ? 'page' : undefined}
               onClick={() => setActiveSuite('eagle_eye')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${
                 activeSuite === 'eagle_eye'
@@ -104,6 +112,7 @@ export default function App() {
               <Satellite size={14} /> Eagle Eye 3D Watch
             </button>
           </div>
+          {sample && <button type="button" onClick={() => { setSample(false); setUser(null); }} className="shrink-0 rounded-lg px-3 py-2 text-sm text-white">Exit sample</button>}
           <span className="hidden md:inline-block text-[11px] font-semibold text-slate-400 shrink-0">
             {user.organization ? `${user.organization} (${user.name})` : user.name}
           </span>
@@ -112,9 +121,9 @@ export default function App() {
 
       <main className="flex-1">
         <Suspense fallback={<p role="status" className="p-8 text-center">Loading workspace…</p>}>
-          {activeSuite === 'analyzer' && <BudgetAnalyzerApp />}
+          {activeSuite === 'analyzer' && <BudgetAnalyzerApp sample={sample} onInspect={openInspection} />}
           {activeSuite === 'bpr' && <QuarterlyBPR />}
-          {activeSuite === 'eagle_eye' && <ProjectTracker />}
+          {activeSuite === 'eagle_eye' && <ProjectTracker inspection={inspection} />}
         </Suspense>
       </main>
     </div>

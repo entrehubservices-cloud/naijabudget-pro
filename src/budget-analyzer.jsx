@@ -415,7 +415,7 @@ const EcoClassTable = ({ allocation, released, onChange, isDataEntryMode, parent
   );
 };
 
-const DynamicClassificationTable = ({ title, items, listKey, mdaId, parentAllocation, onAdd, onUpdate, onRemove, isDataEntryMode }) => {
+const DynamicClassificationTable = ({ title, items, listKey, mdaId, parentAllocation, onAdd, onUpdate, onRemove, isDataEntryMode, onInspect }) => {
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
       <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
@@ -461,7 +461,7 @@ const DynamicClassificationTable = ({ title, items, listKey, mdaId, parentAlloca
                           placeholder="Item Name..."
                         />
                       ) : (
-                        <span className="text-slate-700 font-medium">{item.name || "Unnamed Item"}</span>
+                        <div><span className="text-slate-700 font-medium">{item.name || "Unnamed Item"}</span>{onInspect && item.name && <button type="button" className="block text-teal-800 underline" onClick={() => onInspect(item)}>Inspect on map</button>}</div>
                       )}
                     </td>
                     <td className="py-2 px-3">
@@ -500,7 +500,8 @@ const DynamicClassificationTable = ({ title, items, listKey, mdaId, parentAlloca
 
 // --- MAIN APPLICATION ---
 
-export default function BudgetAnalyzerApp() {
+export default function BudgetAnalyzerApp({ sample = false, onInspect }) {
+  const [saveStatus, setSaveStatus] = useState('');
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem(USER_STORAGE_KEY);
@@ -584,49 +585,84 @@ export default function BudgetAnalyzerApp() {
     }
   }, [orgName, orgLogo]);
 
-  // Hydrate saved workspace
+  const applyWorkspace = (record = {}) => {
+    setBudgetData(record.budgetData ?? {
+      draft: { ...INITIAL_BUDGET },
+      proposed: { ...INITIAL_BUDGET },
+      approved: { ...INITIAL_BUDGET },
+    });
+    setMdas(record.mdas ?? []);
+    setManualStateBudget(record.manualStateBudget ?? 0);
+    setTrendStartYear(record.trendStartYear ?? '');
+    setTrendEndYear(record.trendEndYear ?? '');
+    setTrendData(record.trendData ?? {});
+    setAnalyticsCharts(record.analyticsCharts ?? []);
+    setExpandedSections({});
+    setVerifyResult(null);
+    setShowVerifyModal(false);
+    setObjectiveStory('');
+    setAdvocacyStory('');
+  };
+
+  const workspaceKey = (state, year) => `${STORAGE_KEY}:${state}:${year}`;
+
+  const selectWorkspace = (state, year) => {
+    let record;
+    try {
+      if (state && year) record = JSON.parse(localStorage.getItem(workspaceKey(state, year)));
+    } catch {
+      setSaveStatus('Saved workspace could not be opened');
+      return;
+    }
+    setActiveState(state);
+    setActiveYear(year);
+    applyWorkspace(record ?? {});
+  };
+
+  const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.activeState) setActiveState(parsed.activeState);
-        if (parsed.activeYear) setActiveYear(parsed.activeYear);
-        if (parsed.budgetData) setBudgetData(parsed.budgetData);
-        if (parsed.mdas) setMdas(parsed.mdas);
-        if (typeof parsed.manualStateBudget === 'number') setManualStateBudget(parsed.manualStateBudget);
-        if (parsed.trendStartYear) setTrendStartYear(parsed.trendStartYear);
-        if (parsed.trendEndYear) setTrendEndYear(parsed.trendEndYear);
-        if (parsed.trendData) setTrendData(parsed.trendData);
-        if (parsed.analyticsCharts) setAnalyticsCharts(parsed.analyticsCharts);
+      if (sample) {
+        setActiveState('Kaduna');
+        setActiveYear('2026');
+        const stages = [70, 76, 82].map(capital => ({
+          ...INITIAL_BUDGET, capitalExpenditure: capital * 1e9,
+          personnel: 38e9, faac: 100e9, igr: 20e9,
+        }));
+        applyWorkspace({
+          budgetData: { draft: stages[0], proposed: stages[1], approved: stages[2] },
+          mdas: [{ id: 'sample-education', name: 'Ministry of Education', topAllocation: 20e9,
+            topReleased: 8e9, code: '1', allocation: { ...INITIAL_ECO_CLASS }, released: { ...INITIAL_ECO_CLASS }, programmes: [], expByFunction: [], expByProgramme: [], sectorCapital: [] }],
+        });
+      } else {
+        const record = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        if (record) {
+          setActiveState(record.activeState ?? '');
+          setActiveYear(record.activeYear ?? '');
+          applyWorkspace(record);
+        }
       }
     } catch {
-      // ignore corrupted storage
+      setSaveStatus('Saved workspace could not be opened');
     }
-  }, []);
+    setHydrated(true);
+  }, [sample]);
 
-  // Persist workspace
   useEffect(() => {
-    if (!activeState && !activeYear) return;
+    if (!hydrated || sample || !activeState || !activeYear) return;
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          activeState,
-          activeYear,
-          budgetData,
-          mdas,
-          manualStateBudget,
-          trendStartYear,
-          trendEndYear,
-          trendData,
-          analyticsCharts
-        })
-      );
+      const snapshot = JSON.stringify({
+        activeState, activeYear, budgetData, mdas, manualStateBudget,
+        trendStartYear, trendEndYear, trendData, analyticsCharts,
+      });
+      localStorage.setItem(workspaceKey(activeState, activeYear), snapshot);
+      localStorage.setItem(STORAGE_KEY, snapshot);
+      setSaveStatus('Saved in this browser');
     } catch {
-      // ignore
+      setSaveStatus('Could not save. Export a backup.');
     }
-  }, [activeState, activeYear, budgetData, mdas, manualStateBudget, trendStartYear, trendEndYear, trendData, analyticsCharts]);
+  }, [hydrated, sample, activeState, activeYear, budgetData, mdas, manualStateBudget,
+    trendStartYear, trendEndYear, trendData, analyticsCharts]);
 
   const handleSignIn = (profile) => {
     setUser(profile);
@@ -822,6 +858,7 @@ export default function BudgetAnalyzerApp() {
   const exportJSON = () => {
     const payload = {
       app: "NaijaBudget Pro",
+      dataOrigin: sample ? 'fictional_sample' : 'user_entered',
       exportedAt: new Date().toISOString(),
       activeState,
       activeYear,
@@ -898,15 +935,9 @@ export default function BudgetAnalyzerApp() {
           (parsed.activeYear && !FISCAL_YEARS.some(year => String(year) === String(parsed.activeYear)))) {
           throw new Error('Invalid workspace');
         }
-        if (parsed.activeState) setActiveState(parsed.activeState);
-        if (parsed.activeYear) setActiveYear(String(parsed.activeYear));
-        if (parsed.budgetData) setBudgetData(parsed.budgetData);
-        if (parsed.mdas) setMdas(parsed.mdas);
-        if (typeof parsed.manualStateBudget === 'number') setManualStateBudget(parsed.manualStateBudget);
-        if (parsed.trendStartYear) setTrendStartYear(parsed.trendStartYear);
-        if (parsed.trendEndYear) setTrendEndYear(parsed.trendEndYear);
-        if (parsed.trendData) setTrendData(parsed.trendData);
-        if (parsed.analyticsCharts) setAnalyticsCharts(parsed.analyticsCharts);
+        setActiveState(parsed.activeState ?? '');
+        setActiveYear(parsed.activeYear ? String(parsed.activeYear) : '');
+        applyWorkspace(parsed);
         notify("Imported saved workspace data");
       } catch {
         notify("Could not import that workspace. Choose a valid NaijaBudget JSON export.");
@@ -1131,13 +1162,13 @@ export default function BudgetAnalyzerApp() {
   };
 
   // Show Sign-In Screen first if not signed in
-  if (!user) {
+  if (!user && !sample) {
     return <SignInScreen onSignIn={handleSignIn} />;
   }
 
   const isWorkspaceReady = activeState !== '' && activeYear !== '';
   const activeStoryText = aiMode === 'explanation' ? objectiveStory : advocacyStory;
-  const initials = (user.name || 'DU')
+  const initials = (user?.name || 'DU')
     .split(' ')
     .map(w => w[0])
     .join('')
@@ -1269,8 +1300,9 @@ export default function BudgetAnalyzerApp() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans selection:bg-teal-200">
       {/* TOAST NOTIFICATION */}
+      <p role="status" className="mx-auto max-w-7xl px-4 py-2 text-sm text-slate-700">{sample ? "Sample data · Fictional figures. Compare Proposed and Approved below, then open Ministries." : activeState && activeYear ? saveStatus : "Select a state and fiscal year to save changes."}</p>
       {statusToast && (
-        <div className="fixed top-24 right-6 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold flex items-center gap-2 border border-slate-700">
+        <div role="status" className="fixed top-24 right-6 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold flex items-center gap-2 border border-slate-700">
           <CheckCircle2 size={15} className="text-teal-400" />
           {statusToast}
         </div>
@@ -1298,7 +1330,8 @@ export default function BudgetAnalyzerApp() {
                 <MapPin size={16} className="text-teal-600 mr-2" />
                 <select
                   value={activeState}
-                  onChange={(e) => setActiveState(e.target.value)}
+                  aria-label="State" disabled={sample}
+                  onChange={e => selectWorkspace(e.target.value, activeYear)}
                   className="bg-transparent font-bold text-slate-700 outline-none appearance-none pr-6 cursor-pointer text-sm"
                 >
                   <option value="" disabled>Select State</option>
@@ -1310,7 +1343,8 @@ export default function BudgetAnalyzerApp() {
                 <Calendar size={16} className="text-indigo-600 mr-2" />
                 <select
                   value={activeYear}
-                  onChange={(e) => setActiveYear(e.target.value)}
+                  aria-label="Fiscal year" disabled={sample}
+                  onChange={e => selectWorkspace(activeState, e.target.value)}
                   className="bg-transparent font-bold text-slate-700 outline-none appearance-none pr-6 cursor-pointer text-sm"
                 >
                   <option value="" disabled>Select Year</option>
@@ -1326,8 +1360,8 @@ export default function BudgetAnalyzerApp() {
                 {initials}
               </div>
               <div className="hidden md:block leading-tight">
-                <p className="text-xs font-black text-slate-800">{user.name}</p>
-                <p className="text-[10px] font-semibold text-slate-400">{user.role}</p>
+                <p className="text-xs font-black text-slate-800">{sample ? 'Sample workspace' : user?.name}</p>
+                <p className="text-[10px] font-semibold text-slate-400">{user?.role}</p>
               </div>
               <button
                 onClick={handleSignOut}
@@ -1458,9 +1492,9 @@ export default function BudgetAnalyzerApp() {
                 </div>
                 <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
                   <FigureDisplay
-                    label="Total Planned Spending"
+                    label="Approved spending"
                     value={totals.approved.totalExpenditure}
-                    subLabel={`Change from Draft: ${fiscalDiagnostics.draftToApprovedDrift >= 0 ? '+' : ''}${fiscalDiagnostics.draftToApprovedDrift.toFixed(1)}%`}
+                    subLabel={`Change from proposed: ${totals.proposed.totalExpenditure ? (((totals.approved.totalExpenditure - totals.proposed.totalExpenditure) / totals.proposed.totalExpenditure) * 100).toFixed(1) + "%" : "Unavailable"}`}
                   />
                 </div>
                 <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
@@ -1839,6 +1873,7 @@ export default function BudgetAnalyzerApp() {
                               <DynamicClassificationTable
                                 title="Major Capital Projects"
                                 items={mda.sectorCapital}
+                                onInspect={onInspect && !sample ? item => onInspect({ title: item.name, state: activeState, year: activeYear, amount: item.allocation, released: item.released }) : undefined}
                                 listKey="sectorCapital"
                                 mdaId={mda.id}
                                 parentAllocation={mda.topAllocation}

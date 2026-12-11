@@ -1,6 +1,6 @@
 import React from 'react';
 
-export default function SignInScreen({ onSignIn }) {
+export default function SignInScreen({ onSignIn, onSample }) {
   return (
     <main className="min-h-screen bg-slate-950 px-5 py-16 text-white">
       <section className="mx-auto max-w-2xl rounded-3xl border border-slate-800 bg-slate-900 p-8 sm:p-12">
@@ -18,6 +18,7 @@ export default function SignInScreen({ onSignIn }) {
         >
           Open local workspace
         </button>
+        {onSample && <button type="button" onClick={onSample} className="mt-4 block rounded-xl border border-teal-300 px-5 py-3 font-semibold text-teal-100 sm:ml-3 sm:inline-block">Explore a sample budget</button>}
       </section>
     </main>
   );

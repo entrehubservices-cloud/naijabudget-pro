@@ -259,20 +259,20 @@ function buildRasterStyle(tileUrl, maxzoom, showLabels, enableTerrain) {
   };
 }
 
-export default function ProjectTracker() {
+export default function ProjectTracker({ inspection }) {
   // Projects state (clean start, zero fake demo projects)
   const [projects, setProjects] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
 
   // Quick Budget Line Inspector (paste project + location from budget PDF)
-  const [quickProjectName, setQuickProjectName] = useState('');
+  const [quickProjectName, setQuickProjectName] = useState(inspection?.title ?? '');
   const [quickLocation, setQuickLocation] = useState('');
-  const [quickBudget, setQuickBudget] = useState('');
+  const [quickBudget, setQuickBudget] = useState(inspection?.amount == null ? '' : String(inspection.amount));
   const [inspectingSite, setInspectingSite] = useState(false);
   const [inspectedSite, setInspectedSite] = useState(null);
 
   // Navigation & drill-down state (no default state: user chooses explicitly)
-  const [activeState, setActiveState] = useState('');
+  const [activeState, setActiveState] = useState(inspection?.state ?? '');
   const [activeLga, setActiveLga] = useState('');
   const [activeWard, setActiveWard] = useState('');
   const [lgaList, setLgaList] = useState([]);
@@ -1437,6 +1437,12 @@ export default function ProjectTracker() {
             <span className="text-xs font-black uppercase tracking-wider text-teal-400">
               Quick Budget Line Inspector (Paste Project &amp; Location from Budget Document)
             </span>
+          {inspection && <div className="my-2 rounded-lg border border-teal-700 p-3 text-xs">
+            <p>Budget row · {inspection.state || 'State unspecified'} · {inspection.year || 'Year unspecified'}</p>
+            <p>Approved allocation: ₦{Number(inspection.amount ?? 0).toLocaleString('en-NG')} · Released: ₦{Number(inspection.released ?? 0).toLocaleString('en-NG')}</p>
+            <p>Enter the project location or coordinates to check the map.</p>
+          </div>}
+          <p className="my-2 text-xs">Map observations and reported project status require independent field verification.</p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
             <input
@@ -1747,10 +1753,10 @@ export default function ProjectTracker() {
                   />
                   {/* LABELS FOR BEFORE & AFTER */}
                   <div className="absolute top-14 left-14 z-20 bg-amber-500 text-slate-950 px-2.5 py-1 rounded-lg text-[11px] font-black shadow-lg pointer-events-none">
-                    BEFORE: {activeWaybackLabel}
+                    BEFORE: Esri Wayback release {activeWaybackLabel}
                   </div>
                   <div className="absolute top-14 right-4 z-20 bg-teal-500 text-slate-950 px-2.5 py-1 rounded-lg text-[11px] font-black shadow-lg pointer-events-none">
-                    AFTER: Capture date unavailable
+                    AFTER: {BASE_LAYERS[baseLayerKey]?.label || "Selected basemap"} · Capture date unavailable
                   </div>
                   {/* DRAGGABLE RANGE SLIDER AT BOTTOM */}
                   <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 bg-slate-950/90 border border-teal-500/50 px-4 py-2 rounded-2xl flex items-center gap-3 shadow-2xl w-[86%] max-w-md">
@@ -1956,7 +1962,7 @@ export default function ProjectTracker() {
                           Found {nearbyOsm.count} facility(ies) within 2km:
                         </p>
                         {nearbyOsm.items.length === 0 ? (
-                          <p className="text-slate-400">No existing schools, clinics, or wells mapped within 2km.</p>
+                          <p className="text-slate-400">No nearby schools, clinics, or wells were returned by the selected map sources within 2 km.</p>
                         ) : (
                           <ul className="space-y-1 text-[11px] text-slate-300">
                             {nearbyOsm.items.map((it) => (
