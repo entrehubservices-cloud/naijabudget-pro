@@ -7,9 +7,9 @@ const PUBLISHED_STATE_BUDGETS = {
   "Kaduna": {
     "2026": {
       source: "Kaduna State 2026 Approved Appropriation Law (Budget of Consolidation of Transformation for Inclusive Development)",
-      totalBudget: 985915136575,
-      capitalExpenditure: 698900000000,
-      recurrentExpenditure: 287000000000
+      totalBudget: 985915136574.61,
+      capitalExpenditure: 698978771786.82,
+      recurrentExpenditure: 286936364787.79
     },
     "2025": {
       source: "Kaduna State 2025 Approved Appropriation Law & BudgIT Review",
@@ -31,17 +31,17 @@ const PUBLISHED_STATE_BUDGETS = {
   "Lagos": {
     "2025": {
       source: "Lagos State 2025 Approved Appropriation Law (MEPB)",
-      totalBudget: 3366815000000,
-      capitalExpenditure: 2071815000000,
-      recurrentExpenditure: 1295000000000,
-      igr: 1970000000000,
-      faac: 626000000000
+      totalBudget: 3366815224143.85,
+      capitalExpenditure: 2071185026691.84,
+      recurrentExpenditure: 1295630197452.00,
+      igr: 2289466943255.12,
+      faac: 626136925000.00
     },
     "2024": {
       source: "Lagos State 2024 Approved Budget (MEPB)",
-      totalBudget: 2267976000000,
-      capitalExpenditure: 1315524000000,
-      recurrentExpenditure: 952452000000,
+      totalBudget: 2267976120869.00,
+      capitalExpenditure: 1315545553871.15,
+      recurrentExpenditure: 952430566997.85,
       igr: 1251000000000,
       faac: 596000000000
     }
@@ -127,6 +127,23 @@ const sourceLinks = {
   'Lagos:2024': 'https://mepb.lagosstate.gov.ng/assets/Y-2024-Appropriation-law-in-Published-NCoA-format-CQDxV59L.pdf',
 };
 
+const lagos2024Document = 'https://mepb.lagosstate.gov.ng/assets/Y-2024-Appropriation-law-in-Published-NCoA-format-CQDxV59L.pdf';
+const lagos2025Document = 'https://lagosmepb.org/wp-content/uploads/Lagos-State-Y2025-Budget-NCOA-1.pdf';
+const kaduna2026Document = 'https://pbc.kdsg.gov.ng/download/kaduna-state-2026-appropriation-law/';
+const pageCitations = {
+  'Kaduna:2026': { document: kaduna2026Document, pages: { totalBudget: 3, capitalExpenditure: 9, recurrentExpenditure: 9 } },
+  'Lagos:2024': { document: lagos2024Document, pdf: true, pages: { totalBudget: 19, capitalExpenditure: 19, recurrentExpenditure: 19 } },
+  'Lagos:2025': { document: lagos2025Document, pdf: true, pages: { totalBudget: 6, capitalExpenditure: 6, recurrentExpenditure: 6, igr: 6, faac: 6 } },
+};
+
+const comparisonMetrics = {
+  totalBudget: 'Total Approved Budget',
+  capitalExpenditure: 'Building Projects (Capital)',
+  recurrentExpenditure: 'Day-to-Day Running Costs',
+  igr: 'State Taxes & Fees (IGR)',
+  faac: 'Federal Monthly Share (FAAC)',
+};
+
 const compareMetric = (label, enteredVal, verifiedVal) => {
   if (verifiedVal === undefined || verifiedVal === null) return null;
   const entered = Number(enteredVal || 0);
@@ -189,13 +206,20 @@ export default async function handler(req, res) {
       });
     }
 
-    const comparisons = [
-      compareMetric("Total Approved Budget", entered.totalBudget, record.totalBudget),
-      compareMetric("Building Projects (Capital)", entered.capitalExpenditure, record.capitalExpenditure),
-      compareMetric("Day-to-Day Running Costs", entered.recurrentExpenditure, record.recurrentExpenditure),
-      compareMetric("State Taxes & Fees (IGR)", entered.igr, record.igr),
-      compareMetric("Federal Monthly Share (FAAC)", entered.faac, record.faac)
-    ].filter(Boolean);
+    const reference = pageCitations[`${state}:${year}`];
+    const comparisons = Object.entries(comparisonMetrics).flatMap(([field, label]) => {
+      const comparison = compareMetric(label, entered[field], record[field]);
+      if (!comparison) return [];
+      const page = reference?.pages[field];
+      return [{
+        ...comparison,
+        citation: page ? {
+          page,
+          url: reference.pdf ? `${reference.document}#page=${page}` : reference.document,
+          opensPdfPage: Boolean(reference.pdf),
+        } : null,
+      }];
+    });
 
     const matchedCount = comparisons.filter(c => c.status === "match").length;
     const closeCount = comparisons.filter(c => c.status === "close").length;

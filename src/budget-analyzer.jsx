@@ -2895,7 +2895,16 @@ function VerifyDataModal({ onClose, onRetry, loading, result, error, activeState
                       <tbody className="divide-y divide-slate-100">
                         {result.comparisons.map((row, idx) => (
                           <tr key={idx} className="hover:bg-slate-50/70">
-                            <td className="py-3 px-4 font-bold text-slate-800">{row.label}</td>
+                            <th scope="row" className="py-3 px-4 text-left font-bold text-slate-800">
+                              {row.label}
+                              {row.citation ? (
+                                <a href={row.citation.url} target="_blank" rel="noreferrer"
+                                  className="mt-1 block text-xs font-medium text-teal-800 underline"
+                                  aria-label={'Budget source, PDF page ' + row.citation.page + ' for ' + row.label}>
+                                  {row.citation.opensPdfPage ? 'PDF page ' : 'Download document, then read PDF page '}{row.citation.page}
+                                </a>
+                              ) : <span className="mt-1 block text-xs font-normal text-slate-600">Page citation unavailable</span>}
+                            </th>
                             <td className="py-3 px-4 text-right font-semibold text-slate-700">{formatShortCurrency(row.entered)}</td>
                             <td className="py-3 px-4 text-right font-semibold text-slate-900">{formatShortCurrency(row.verified)}</td>
                             <td className={`py-3 px-4 text-right font-bold ${row.status === 'match' ? 'text-teal-600' : row.status === 'close' ? 'text-amber-600' : 'text-red-600'}`}>
