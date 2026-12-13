@@ -43,6 +43,7 @@ const PROJECTS_STORAGE_KEY = 'naijabudget_projects_v1';
 
 const GRID3_BASE = 'https://services3.arcgis.com/BU6Aadhn6tbBEdyk/arcgis/rest/services';
 const WAYBACK_CONFIG_URL = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json';
+const SENTINEL_STAC_URL = 'https://earth-search.aws.element84.com/v1/search';
 const OVERPASS_MIRRORS = [
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass-api.de/api/interpreter'
@@ -135,14 +136,34 @@ function getRedFlags(project) {
 
 function parseCoordsInput(text) {
   const clean = (text || '').trim().replace(/^geo:/i, '');
-  const match = clean.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  // Match Google Maps URLs like /@10.4563,7.5251,18z or ?q=10.4563,7.5251 or !3d10.4563!4d7.5251
+  const gmaps3d = clean.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+  if (gmaps3d) {
+    const lat = parseFloat(gmaps3d[1]);
+    const lng = parseFloat(gmaps3d[2]);
+    if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) return { lat, lng, source: 'Google Maps Link (Exact GPS)' };
+  }
+  const gmapsAt = clean.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  if (gmapsAt) {
+    const lat = parseFloat(gmapsAt[1]);
+    const lng = parseFloat(gmapsAt[2]);
+    if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) return { lat, lng, source: 'Google Maps Link (Exact GPS)' };
+  }
+  const match = clean.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
   if (!match) return null;
   const lat = parseFloat(match[1]);
   const lng = parseFloat(match[2]);
   if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
-    return { lat, lng };
+    return { lat, lng, source: 'Exact GPS Coordinates' };
   }
   return null;
+}
+
+function daysAgoFromIso(isoStr) {
+  if (!isoStr) return null;
+  const dt = new Date(isoStr);
+  if (isNaN(dt.getTime())) return null;
+  return Math.max(0, Math.round((Date.now() - dt.getTime()) / (1000 * 60 * 60 * 24)));
 }
 
 function getGeoJsonBounds(geojson) {
@@ -280,6 +301,10 @@ export default function ProjectTracker({ inspection }) {
   const [quickBudget, setQuickBudget] = useState(inspection?.amount == null ? '' : String(inspection.amount));
   const [inspectingSite, setInspectingSite] = useState(false);
   const [inspectedSite, setInspectedSite] = useState(null);
+  const [locationCandidates, setLocationCandidates] = useState([]);
+  const [freshCapture, setFreshCapture] = useState(null);
+  const [loadingFreshCapture, setLoadingFreshCapture] = useState(false);
+  const [siteSnapshots, setSiteSnapshots] = useState([]);
 
   // Navigation & drill-down state (no default state: user chooses explicitly)
   const [activeState, setActiveState] = useState(inspection?.state ?? '');
@@ -425,7 +450,8 @@ export default function ProjectTracker({ inspection }) {
       pitch: 35,
       bearing: 0,
       maxZoom: 20.5,
-      antialias: true
+      antialias: true,
+      preserveDrawingBuffer: true
     });
 
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-left');
@@ -738,84 +764,154 @@ export default function ProjectTracker({ inspection }) {
     setLoadingOsm(false);
   };
 
-  // QUICK BUDGET LINE INSPECTOR: Paste project name & location -> instant 3D fly-to + buildings + before/after!
-  const handleQuickInspect = async (e) => {
-    e.preventDefault();
-    const locQuery = quickLocation.trim() || quickProjectName.trim();
-    if (!locQuery) return;
+  // Fetch live <= 7-day Sentinel-2 satellite captures via AWS Earth Search STAC API (free, no key)
+  const fetchFreshSentinelCaptures = async (lat, lng) => {
+    setLoadingFreshCapture(true);
+    setFreshCapture(null);
+    const pad = 0.015;
+    const bbox = [lng - pad, lat - pad, lng + pad, lat + pad];
 
-    setInspectingSite(true);
-    setOrbiting(false);
+    const runWindow = async (days) => {
+      const end = new Date().toISOString();
+      const start = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const res = await fetch(SENTINEL_STAC_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          collections: ['sentinel-2-l2a'],
+          bbox,
+          datetime: `${start}/${end}`,
+          limit: 4,
+          sortby: [{ field: 'properties.datetime', direction: 'desc' }]
+        })
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return (data.features || []).map((f) => ({
+        id: f.id,
+        datetime: f.properties?.datetime || '',
+        dateLabel: (f.properties?.datetime || '').slice(0, 10),
+        daysAgo: daysAgoFromIso(f.properties?.datetime),
+        cloudCover:
+          typeof f.properties?.['eo:cloud_cover'] === 'number'
+            ? Number(f.properties['eo:cloud_cover'].toFixed(1))
+            : null,
+        thumbnail: f.assets?.thumbnail?.href || ''
+      }));
+    };
 
-    let lat = null;
-    let lng = null;
-    let resolvedLabel = locQuery;
-
-    // 1. Direct coordinates?
-    const direct = parseCoordsInput(locQuery);
-    if (direct) {
-      lat = direct.lat;
-      lng = direct.lng;
-    }
-
-    // 2. Try Nominatim Nigeria
-    if (lat === null) {
-      try {
-        const qWithState =
-          activeState && !locQuery.toLowerCase().includes(activeState.toLowerCase())
-            ? `${locQuery}, ${activeState}, Nigeria`
-            : `${locQuery}, Nigeria`;
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(qWithState)}&format=json&countrycodes=ng&limit=1`
-        );
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          lat = parseFloat(data[0].lat);
-          lng = parseFloat(data[0].lon);
-          resolvedLabel = data[0].display_name.split(',').slice(0, 3).join(', ');
-        }
-      } catch {
-        // fallback below
+    try {
+      let passes = await runWindow(7);
+      let windowDays = 7;
+      if (passes.length === 0) {
+        passes = await runWindow(14);
+        windowDays = 14;
       }
-    }
-
-    // 3. Fallback: Photon Komoot geocoder
-    if (lat === null) {
-      try {
-        const res = await fetch(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(`${locQuery} ${activeState} Nigeria`)}&limit=1`
-        );
-        const data = await res.json();
-        const feat = data?.features?.[0];
-        if (feat?.geometry?.coordinates) {
-          lng = feat.geometry.coordinates[0];
-          lat = feat.geometry.coordinates[1];
-          resolvedLabel = [feat.properties?.name, feat.properties?.city || feat.properties?.state]
-            .filter(Boolean)
-            .join(', ');
-        }
-      } catch {
-        // ignore
+      if (passes.length > 0) {
+        // Prefer clearest pass within window, or latest if similar
+        const clearest = [...passes].sort((a, b) => {
+          const aCloud = a.cloudCover ?? 100;
+          const bCloud = b.cloudCover ?? 100;
+          if (aCloud < 25 && bCloud >= 25) return -1;
+          if (bCloud < 25 && aCloud >= 25) return 1;
+          return (a.daysAgo ?? 99) - (b.daysAgo ?? 99);
+        })[0];
+        setFreshCapture({ latest: clearest, passes, windowDays, lat, lng });
+      } else {
+        setFreshCapture({ latest: null, passes: [], windowDays, lat, lng });
       }
+    } catch {
+      setFreshCapture({ error: 'Could not reach Sentinel-2 live archive right now.', lat, lng });
+    } finally {
+      setLoadingFreshCapture(false);
     }
+  };
 
-    setInspectingSite(false);
+  // Search Nigeria's official GPS-surveyed GRID3 Schools & Health Facilities for exact rooftop precision
+  const searchGrid3Facilities = async (rawQuery, stateFilter) => {
+    const stopWords = new Set([
+      'renovation', 'construction', 'rehabilitation', 'upgrade', 'building', 'project', 'block',
+      'classroom', 'classrooms', 'of', 'at', 'in', 'the', 'and', 'for', 'to', 'ward', 'lga', 'state', 'nigeria'
+    ]);
+    const tokens = (rawQuery || '')
+      .replace(/[^a-zA-Z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 3 && !stopWords.has(t.toLowerCase()));
 
-    if (lat === null || lng === null) {
-      showToast('Location not found. Try adding the town or LGA name (e.g. "Rigasa, Igabi, Kaduna") or GPS coordinates.');
-      return;
-    }
+    if (tokens.length === 0) return [];
+    const primaryToken = tokens[0].replace(/'/g, "''");
+    const stateEsc = (stateFilter || '').replace(/'/g, "''");
 
-    // Fly 3D camera directly down to building-level zoom!
+    const queries = [
+      {
+        kind: 'GRID3 School (Exact GPS)',
+        url: `${GRID3_BASE}/Schools_in_Nigeria/FeatureServer/0/query?where=${encodeURIComponent(
+          `${stateEsc ? `statename='${stateEsc}' AND ` : ''}UPPER(name) LIKE UPPER('%${primaryToken}%')`
+        )}&outFields=name,lganame,wardname,statename&resultRecordCount=5&outSR=4326&f=geojson`
+      },
+      {
+        kind: 'GRID3 Clinic (Exact GPS)',
+        url: `${GRID3_BASE}/GRID3_NGA_Health_Facilities_v4_0/FeatureServer/0/query?where=${encodeURIComponent(
+          `${stateEsc ? `state_standard='${stateEsc}' AND ` : ''}UPPER(facility_name) LIKE UPPER('%${primaryToken}%')`
+        )}&outFields=facility_name,lga_standard,ward_standard,state_standard&resultRecordCount=5&outSR=4326&f=geojson`
+      }
+    ];
+
+    const hits = [];
+    await Promise.all(
+      queries.map(async (q) => {
+        try {
+          const res = await fetch(q.url);
+          if (!res.ok) return;
+          const geo = await res.json();
+          (geo?.features || []).forEach((f) => {
+            const coords = f.geometry?.coordinates;
+            if (!Array.isArray(coords) || coords.length < 2) return;
+            const p = f.properties || {};
+            const name = p.name || p.facility_name || '';
+            const lga = p.lganame || p.lga_standard || '';
+            const ward = p.wardname || p.ward_standard || '';
+            const st = p.statename || p.state_standard || '';
+            hits.push({
+              lat: Number(coords[1]),
+              lng: Number(coords[0]),
+              label: [name, ward, lga, st].filter(Boolean).join(', '),
+              source: q.kind,
+              precision: 'exact'
+            });
+          });
+        } catch {
+          // ignore
+        }
+      })
+    );
+
+    // Score hits by how many query tokens match
+    return hits
+      .map((h) => ({
+        ...h,
+        score: tokens.reduce((s, tk) => s + (h.label.toLowerCase().includes(tk.toLowerCase()) ? 1 : 0), 0)
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4);
+  };
+
+  // Fly to a chosen location candidate with a DRAGGABLE precision pin
+  const focusInspectedLocation = async (candidate, titleOverride) => {
+    const lat = Number(candidate.lat.toFixed(6));
+    const lng = Number(candidate.lng.toFixed(6));
+    const title = titleOverride || quickProjectName.trim() || candidate.label;
+
     setIs3D(true);
     setBaseLayerKey('google_hybrid');
     const map = mapRef.current;
     if (map) {
       map.flyTo({
         center: [lng, lat],
-        zoom: 17.8,
-        pitch: 60,
-        bearing: -25,
+        zoom: candidate.precision === 'exact' ? 18.6 : 17.8,
+        pitch: 55,
+        bearing: -20,
         speed: 1.4,
         essential: true
       });
@@ -823,29 +919,223 @@ export default function ProjectTracker({ inspection }) {
       if (inspectMarkerRef.current) inspectMarkerRef.current.remove();
       const el = document.createElement('div');
       el.setAttribute('role', 'img');
-      el.setAttribute('aria-label', 'Inspected project location');
+      el.setAttribute('aria-label', 'Draggable project pin. Drag onto exact building roof for 6-decimal GPS accuracy.');
+      el.title = 'Drag pin onto the exact building roof';
       el.style.cssText =
-        'width:22px;height:22px;border-radius:9999px;background:#f59e0b;border:3px solid #ffffff;box-shadow:0 0 0 6px rgba(245,158,11,0.38),0 4px 14px rgba(0,0,0,0.6);';
+        'width:24px;height:24px;border-radius:9999px;background:#f59e0b;border:3px solid #ffffff;cursor:grab;box-shadow:0 0 0 6px rgba(245,158,11,0.42),0 4px 14px rgba(0,0,0,0.65);';
       if (window.maplibregl) {
-        inspectMarkerRef.current = new window.maplibregl.Marker({ element: el })
+        const marker = new window.maplibregl.Marker({ element: el, draggable: true })
           .setLngLat([lng, lat])
           .addTo(map);
+        marker.on('dragend', () => {
+          const pos = marker.getLngLat();
+          const newLat = Number(pos.lat.toFixed(6));
+          const newLng = Number(pos.lng.toFixed(6));
+          setInspectedSite((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  lat: newLat,
+                  lng: newLng,
+                  locationSource: 'Pin snapped to exact roof (6-decimal GPS)',
+                  precision: 'exact'
+                }
+              : prev
+          );
+          fetch3DBuildingsAt(newLat, newLng);
+          fetchFreshSentinelCaptures(newLat, newLng);
+          showToast(`Pin snapped to exact GPS: ${newLat}, ${newLng}`);
+        });
+        inspectMarkerRef.current = marker;
       }
     }
 
     setInspectedSite({
-      title: quickProjectName.trim() || resolvedLabel,
-      locationText: resolvedLabel,
-      locationSource: direct ? "Coordinates you entered" : "Approximate search result",
+      title,
+      locationText: candidate.label,
+      locationSource: candidate.source,
+      precision: candidate.precision || 'approx',
       approved: parseCurrency(quickBudget),
-      lat: Number(lat.toFixed(6)),
-      lng: Number(lng.toFixed(6))
+      lat,
+      lng
     });
 
-    // Load 3D building structures + nearby facilities automatically
-    const bCount = await fetch3DBuildingsAt(lat, lng);
-    checkNearbyOsm(lat, lng);
-    showToast(`3D Site Loaded (${bCount} 3D buildings mapped). Drag Compare Slider to check Before vs After!`);
+    const [bCount] = await Promise.all([
+      fetch3DBuildingsAt(lat, lng),
+      fetchFreshSentinelCaptures(lat, lng),
+      checkNearbyOsm(lat, lng)
+    ]);
+    showToast(
+      candidate.precision === 'exact'
+        ? `Exact GPS loaded (${bCount} 3D buildings). Latest Sentinel-2 pass checked.`
+        : `Approximate site loaded. Drag the orange pin onto the exact roof for pinpoint accuracy.`
+    );
+  };
+
+  // Capture a real timestamped, GPS-stamped snapshot directly from the live 3D satellite viewport
+  const captureSiteSnapshot = (targetTitle, lat, lng) => {
+    const map = mapRef.current;
+    if (!map) {
+      showToast('Map viewport is not ready yet.');
+      return;
+    }
+    try {
+      const srcCanvas = map.getCanvas();
+      const out = document.createElement('canvas');
+      out.width = srcCanvas.width;
+      out.height = srcCanvas.height;
+      const ctx = out.getContext('2d');
+      ctx.drawImage(srcCanvas, 0, 0);
+
+      // Stamp clean verification bar at the bottom
+      const barH = Math.max(46, Math.round(out.height * 0.085));
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+      ctx.fillRect(0, out.height - barH, out.width, barH);
+      ctx.fillStyle = '#2dd4bf';
+      ctx.font = `bold ${Math.max(13, Math.round(barH * 0.30))}px Inter, Arial, sans-serif`;
+      const stampTitle = (targetTitle || 'Eagle Eye Site Capture').slice(0, 70);
+      ctx.fillText(`EAGLE EYE CAPTURE: ${stampTitle}`, 16, out.height - barH + Math.round(barH * 0.42));
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = `${Math.max(11, Math.round(barH * 0.24))}px monospace`;
+      const layerLabel = BASE_LAYERS[baseLayerKey]?.name || 'Satellite';
+      const ts = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+      ctx.fillText(
+        `GPS: ${Number(lat).toFixed(6)}°N, ${Number(lng).toFixed(6)}°E  |  Layer: ${layerLabel}  |  Captured: ${ts}`,
+        16,
+        out.height - Math.round(barH * 0.18)
+      );
+
+      const dataUrl = out.toDataURL('image/png');
+      const snap = {
+        id: Date.now(),
+        name: `EagleEye_${Number(lat).toFixed(4)}_${Number(lng).toFixed(4)}.png`,
+        capturedAt: ts,
+        dataUrl
+      };
+
+      if (selectedProject) {
+        updateProject(selectedProject.id, {
+          photos: [...(selectedProject.photos || []), snap],
+          checks: { ...(selectedProject.checks || {}), photoAttached: true }
+        });
+      } else {
+        setSiteSnapshots((prev) => [snap, ...prev].slice(0, 4));
+      }
+
+      // Also offer immediate download
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = snap.name;
+      a.click();
+      showToast('Timestamped GPS snapshot captured and downloaded.');
+    } catch {
+      showToast('Snapshot export was blocked by cross-origin tile rules. Use Google Maps HD or Attach Field Photo.');
+    }
+  };
+
+  // QUICK BUDGET LINE INSPECTOR: Paste project name & location -> precision GRID3 + Nominatim + <=7d Sentinel-2!
+  const handleQuickInspect = async (e) => {
+    e.preventDefault();
+    const locQuery = quickLocation.trim() || quickProjectName.trim();
+    if (!locQuery) return;
+
+    setInspectingSite(true);
+    setOrbiting(false);
+    setLocationCandidates([]);
+
+    const candidates = [];
+
+    // 1. Direct coordinates or Google Maps URL?
+    const direct = parseCoordsInput(locQuery);
+    if (direct) {
+      candidates.push({
+        lat: direct.lat,
+        lng: direct.lng,
+        label: `${direct.lat.toFixed(6)}, ${direct.lng.toFixed(6)}`,
+        source: direct.source || 'Exact GPS Coordinates',
+        precision: 'exact'
+      });
+    }
+
+    // 2. Search Nigeria's official GPS-surveyed GRID3 Schools & Health Facilities FIRST
+    if (!direct) {
+      const combinedQuery = `${quickProjectName} ${locQuery}`.trim();
+      const grid3Hits = await searchGrid3Facilities(combinedQuery, activeState);
+      candidates.push(...grid3Hits);
+    }
+
+    // 3. Query Nominatim Nigeria (up to 4 results)
+    if (!direct) {
+      try {
+        const qWithState =
+          activeState && !locQuery.toLowerCase().includes(activeState.toLowerCase())
+            ? `${locQuery}, ${activeState}, Nigeria`
+            : `${locQuery}, Nigeria`;
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(qWithState)}&format=json&countrycodes=ng&limit=4`
+        );
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          data.forEach((item) => {
+            candidates.push({
+              lat: parseFloat(item.lat),
+              lng: parseFloat(item.lon),
+              label: item.display_name.split(',').slice(0, 3).join(', '),
+              source: item.type && /school|hospital|clinic|building|university|college/i.test(item.type)
+                ? `OSM Mapped ${item.type} (Exact)`
+                : 'Approximate Place Search (Drag Pin to Exact Roof)',
+              precision: item.type && /school|hospital|clinic|building|university|college/i.test(item.type) ? 'exact' : 'approx'
+            });
+          });
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    // 4. Fallback: Photon Komoot geocoder
+    if (candidates.length === 0) {
+      try {
+        const res = await fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(`${locQuery} ${activeState} Nigeria`)}&limit=3`
+        );
+        const data = await res.json();
+        (data?.features || []).forEach((feat) => {
+          if (feat?.geometry?.coordinates) {
+            candidates.push({
+              lng: feat.geometry.coordinates[0],
+              lat: feat.geometry.coordinates[1],
+              label: [feat.properties?.name, feat.properties?.city || feat.properties?.state]
+                .filter(Boolean)
+                .join(', '),
+              source: 'Approximate Place Search (Drag Pin to Exact Roof)',
+              precision: 'approx'
+            });
+          }
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    setInspectingSite(false);
+
+    if (candidates.length === 0) {
+      showToast('Location not found. Paste a Google Maps link, GPS coordinates, or school/town + LGA name.');
+      return;
+    }
+
+    // Deduplicate near-identical candidates
+    const uniqueCandidates = [];
+    for (const c of candidates) {
+      const dup = uniqueCandidates.some(
+        (u) => Math.abs(u.lat - c.lat) < 0.0004 && Math.abs(u.lng - c.lng) < 0.0004
+      );
+      if (!dup) uniqueCandidates.push(c);
+    }
+
+    setLocationCandidates(uniqueCandidates.slice(0, 5));
+    await focusInspectedLocation(uniqueCandidates[0]);
   };
 
   // Save inspected site directly into Tracked Projects
@@ -875,12 +1165,13 @@ export default function ProjectTracker({ inspection }) {
         photoAttached: false,
         communityConfirmed: false
       },
-      photos: [],
+      photos: siteSnapshots,
       createdAt: new Date().toISOString()
     };
     setProjects((prev) => [newProj, ...prev]);
     setSelectedId(newProj.id);
     setInspectedSite(null);
+    setSiteSnapshots([]);
     if (inspectMarkerRef.current) {
       inspectMarkerRef.current.remove();
       inspectMarkerRef.current = null;
@@ -1475,7 +1766,7 @@ export default function ProjectTracker({ inspection }) {
               aria-label="Project location or coordinates"
               value={quickLocation}
               onChange={(e) => setQuickLocation(e.target.value)}
-              placeholder="Paste location, school, ward, or GPS (e.g. Rigasa, Igabi, Kaduna)"
+              placeholder="Paste school/clinic name, ward, Google Maps link, or GPS (e.g. Rido, Chikun, Kaduna)"
               className={`md:col-span-4 px-3.5 py-2.5 rounded-xl text-xs font-medium border outline-none focus:ring-2 focus:ring-teal-500 ${
                 hudMode ? 'bg-slate-950 border-slate-700 text-white placeholder:text-slate-500' : 'bg-white border-slate-200 text-slate-900'
               }`}
@@ -1501,30 +1792,126 @@ export default function ProjectTracker({ inspection }) {
           </div>
 
           {inspectedSite && (
-            <div className="mt-3 p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-black text-amber-300" role="status">
-                  Active 3D Inspection: {inspectedSite.title}
-                </p>
-                <p className="text-[11px] text-slate-300">
-                  {inspectedSite.locationSource}: {inspectedSite.locationText} ({inspectedSite.lat}, {inspectedSite.lng}) • {buildingCount} 3D buildings loaded
-                </p>
+            <div className="mt-3 p-3.5 rounded-2xl bg-slate-950/90 border border-amber-500/40 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-black text-amber-300" role="status">
+                      Active 3D Inspection: {inspectedSite.title}
+                    </p>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                        inspectedSite.precision === 'exact'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      }`}
+                    >
+                      {inspectedSite.precision === 'exact' ? 'High Precision GPS' : 'Approximate · Drag Orange Pin'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    {inspectedSite.locationSource}: {inspectedSite.locationText} ({inspectedSite.lat}, {inspectedSite.lng}) • {buildingCount} 3D buildings loaded
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => captureSiteSnapshot(inspectedSite.title, inspectedSite.lat, inspectedSite.lng)}
+                    className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black flex items-center gap-1"
+                  >
+                    <Camera size={13} /> Capture Snapshot
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareMode(!compareMode)}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1"
+                  >
+                    <Columns2 size={13} /> {compareMode ? 'Close Before/After' : 'Before / After Swipe'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={saveInspectedToProjects}
+                    className="px-3 py-1.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-black flex items-center gap-1"
+                  >
+                    <Plus size={13} /> Save &amp; Track Project
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCompareMode(!compareMode)}
-                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1"
+
+              {/* Candidate Precision Picker (if multiple GRID3 / OSM matches exist) */}
+              {locationCandidates.length > 1 && (
+                <div className="pt-2 border-t border-slate-800">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
+                    Refine Exact Location ({locationCandidates.length} Matches Found):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {locationCandidates.map((cand, idx) => {
+                      const active =
+                        Math.abs(cand.lat - inspectedSite.lat) < 0.0001 &&
+                        Math.abs(cand.lng - inspectedSite.lng) < 0.0001;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => focusInspectedLocation(cand, inspectedSite.title)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                            active
+                              ? 'bg-teal-500/20 border-teal-400 text-teal-200'
+                              : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          {cand.precision === 'exact' ? '🎯 ' : '📍 '}
+                          {cand.label.slice(0, 42)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Live <= 7-Day Sentinel-2 Fresh Capture Strip */}
+              <div className="pt-2.5 border-t border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                {loadingFreshCapture ? (
+                  <p className="text-[11px] text-teal-300 flex items-center gap-1.5 font-bold">
+                    <RefreshCw size={12} className="animate-spin" /> Checking ESA Sentinel-2 live passes (last 7 days)...
+                  </p>
+                ) : freshCapture?.latest ? (
+                  <div className="flex items-center gap-3">
+                    {freshCapture.latest.thumbnail && (
+                      <img
+                        src={freshCapture.latest.thumbnail}
+                        alt={`Sentinel-2 capture on ${freshCapture.latest.dateLabel}`}
+                        className="w-16 h-12 object-cover rounded-lg border border-teal-500/40 shrink-0"
+                      />
+                    )}
+                    <div className="text-[11px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-black text-emerald-300">
+                          Fresh Satellite Pass: {freshCapture.latest.dateLabel} ({freshCapture.latest.daysAgo === 0 ? 'Today' : `${freshCapture.latest.daysAgo}d ago`})
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">
+                          {freshCapture.latest.cloudCover !== null ? `${freshCapture.latest.cloudCover}% cloud` : 'Sentinel-2 L2A'}
+                        </span>
+                      </div>
+                      <p className="text-slate-400 mt-0.5">
+                        10m/px live ESA pass (updated every 5 days) for recent clearing/construction • Use Google HD above for 30–50cm roof detail.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400">
+                    {freshCapture?.error || 'No cloud-free Sentinel-2 pass found in the last 14 days for these coordinates.'}
+                  </p>
+                )}
+
+                <a
+                  href={`https://browser.dataspace.copernicus.eu/?zoom=15&lat=${inspectedSite.lat}&lng=${inspectedSite.lng}&datasetId=S2_L2A_CDAS`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1 shrink-0"
                 >
-                  <Columns2 size={13} /> {compareMode ? 'Close Before/After' : 'Before / After Swipe'}
-                </button>
-                <button
-                  type="button"
-                  onClick={saveInspectedToProjects}
-                  className="px-3 py-1.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-black flex items-center gap-1"
-                >
-                  <Plus size={13} /> Save &amp; Track Project
-                </button>
+                  Open Live 5-Day Sentinel View <ExternalLink size={11} />
+                </a>
               </div>
             </div>
           )}
