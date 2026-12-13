@@ -70,25 +70,35 @@ const STATUS_META = {
 };
 
 const BASE_LAYERS = {
+  google_hybrid: {
+    name: 'Google HD Hybrid',
+    url: 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+    maxzoom: 20,
+    hasBuiltInLabels: true
+  },
+  google_sat: {
+    name: 'Google HD Satellite',
+    url: 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+    maxzoom: 20,
+    hasBuiltInLabels: false
+  },
   esri_sat: {
-    name: 'Satellite (Current)',
+    name: 'Esri Satellite',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    maxzoom: 19
+    maxzoom: 17,
+    hasBuiltInLabels: false
   },
   eox_s2: {
     name: 'Sentinel-2 Yearly',
     url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-{year}_3857/default/g/{z}/{y}/{x}.jpg',
-    maxzoom: 14
-  },
-  nasa_lights: {
-    name: 'Night Lights (NASA)',
-    url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_DayNightBand_At_Sensor_Radiance/default/2025-11-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpg',
-    maxzoom: 8
+    maxzoom: 14,
+    hasBuiltInLabels: false
   },
   osm: {
     name: 'Street Map (OSM)',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    maxzoom: 19
+    maxzoom: 19,
+    hasBuiltInLabels: true
   }
 };
 
@@ -173,7 +183,7 @@ function buildRasterStyle(tileUrl, maxzoom, showLabels, enableTerrain) {
       type: 'raster',
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],
       tileSize: 256,
-      maxzoom: 19
+      maxzoom: 17
     },
     'terrain-dem': {
       type: 'raster-dem',
@@ -288,7 +298,7 @@ export default function ProjectTracker({ inspection }) {
   const [compareMode, setCompareMode] = useState(false);
   const [splitPct, setSplitPct] = useState(50);
 
-  const [baseLayerKey, setBaseLayerKey] = useState('esri_sat');
+  const [baseLayerKey, setBaseLayerKey] = useState('google_hybrid');
   const [showLabels, setShowLabels] = useState(true);
   const [eoxYear, setEoxYear] = useState('2025');
   const [waybackReleases, setWaybackReleases] = useState(DEFAULT_WAYBACK_RELEASES);
@@ -406,7 +416,7 @@ export default function ProjectTracker({ inspection }) {
       return;
     }
 
-    const initialStyle = buildRasterStyle(BASE_LAYERS.esri_sat.url, 19, true, false);
+    const initialStyle = buildRasterStyle(BASE_LAYERS.google_hybrid.url, BASE_LAYERS.google_hybrid.maxzoom, false, false);
     const map = new maplibregl.Map({
       container: mainContainerRef.current,
       style: initialStyle,
@@ -503,7 +513,7 @@ export default function ProjectTracker({ inspection }) {
       style: {
         version: 8,
         sources: {
-          wayback: { type: 'raster', tiles: [waybackUrl], tileSize: 256, maxzoom: 19 }
+          wayback: { type: 'raster', tiles: [waybackUrl], tileSize: 256, maxzoom: 17 }
         },
         layers: [{ id: 'wayback-layer', type: 'raster', source: 'wayback' }]
       },
@@ -578,7 +588,7 @@ export default function ProjectTracker({ inspection }) {
     const map = mapRef.current;
     if (!map || !mapLoadedRef.current) return;
 
-    const cfg = BASE_LAYERS[baseLayerKey] || BASE_LAYERS.esri_sat;
+    const cfg = BASE_LAYERS[baseLayerKey] || BASE_LAYERS.google_hybrid;
     let url = cfg.url;
     if (baseLayerKey === 'eox_s2') {
       url = url.replace('{year}', eoxYear || '2025');
@@ -600,7 +610,7 @@ export default function ProjectTracker({ inspection }) {
         map.setLayoutProperty(
           'labels-layer',
           'visibility',
-          showLabels && baseLayerKey !== 'osm' ? 'visible' : 'none'
+          showLabels && !cfg.hasBuiltInLabels ? 'visible' : 'none'
         );
       }
     } catch {
@@ -798,7 +808,7 @@ export default function ProjectTracker({ inspection }) {
 
     // Fly 3D camera directly down to building-level zoom!
     setIs3D(true);
-    setBaseLayerKey('esri_sat');
+    setBaseLayerKey('google_hybrid');
     const map = mapRef.current;
     if (map) {
       map.flyTo({
@@ -1806,7 +1816,23 @@ export default function ProjectTracker({ inspection }) {
               </div>
 
               {/* QUICK EXTERNAL 3D / STREET VIEW BAR */}
-              <div className="absolute bottom-4 right-3 z-20 flex items-center gap-1.5">
+              <div className="absolute bottom-4 right-3 z-20 flex flex-wrap items-center gap-1.5">
+                <a
+                  href={`https://www.google.com/maps/@${cursorCoords.lat},${cursorCoords.lng},19z/data=!3m1!1e3`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-slate-950/90 hover:bg-slate-900 text-sky-300 border border-sky-500/40 px-2.5 py-1.5 rounded-xl text-[11px] font-bold shadow-lg flex items-center gap-1"
+                >
+                  Google Maps HD <ExternalLink size={11} />
+                </a>
+                <a
+                  href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${cursorCoords.lat},${cursorCoords.lng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-slate-950/90 hover:bg-slate-900 text-amber-300 border border-amber-500/40 px-2.5 py-1.5 rounded-xl text-[11px] font-bold shadow-lg flex items-center gap-1"
+                >
+                  Street View <ExternalLink size={11} />
+                </a>
                 <a
                   href={`https://earth.google.com/web/@${cursorCoords.lat},${cursorCoords.lng},220a,600d,35y,0h,60t,0r`}
                   target="_blank"
@@ -1814,14 +1840,6 @@ export default function ProjectTracker({ inspection }) {
                   className="bg-slate-950/90 hover:bg-slate-900 text-teal-300 border border-teal-500/40 px-2.5 py-1.5 rounded-xl text-[11px] font-bold shadow-lg flex items-center gap-1"
                 >
                   Google Earth 3D <ExternalLink size={11} />
-                </a>
-                <a
-                  href={`https://www.mapillary.com/app/?lat=${cursorCoords.lat}&lng=${cursorCoords.lng}&z=17`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="bg-slate-950/90 hover:bg-slate-900 text-emerald-300 border border-emerald-500/40 px-2.5 py-1.5 rounded-xl text-[11px] font-bold shadow-lg flex items-center gap-1"
-                >
-                  Street Photos <ExternalLink size={11} />
                 </a>
               </div>
             </div>
