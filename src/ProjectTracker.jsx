@@ -1,3 +1,5 @@
+import Verification from './Verification'
+import {warnings,media} from './evidence'
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Crosshair,
@@ -33,8 +35,7 @@ import {
   Minimize2,
   Globe,
   Play,
-  Square,
-  KeyRound
+  Square
 } from 'lucide-react';
 import {
   STATES,
@@ -46,7 +47,6 @@ import {
 } from './sample-data';
 
 const PROJECTS_STORAGE_KEY = 'naijabudget_projects_v1';
-const PLANET_CONFIG_STORAGE_KEY = 'naijabudget_planet_config_v1';
 
 const GRID3_BASE = 'https://services3.arcgis.com/BU6Aadhn6tbBEdyk/arcgis/rest/services';
 const WAYBACK_CONFIG_URL = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json';
@@ -124,7 +124,7 @@ function computeConfidence(checks = {}) {
 }
 
 function getRedFlags(project) {
-  const flags = [];
+  const flags = warnings(project);
   const pct = project.approved > 0 ? (project.released / project.approved) * 100 : 0;
   if (pct >= 75 && ['unverified', 'stalled', 'abandoned', 'planned'].includes(project.status)) {
     flags.push(`${pct.toFixed(0)}% released while reported status is ${STATUS_META[project.status]?.label || project.status}. Check the latest release records and site progress.`);
@@ -299,7 +299,15 @@ function buildRasterStyle(tileUrl, maxzoom, showLabels, enableTerrain) {
 
 export default function ProjectTracker({ inspection }) {
   // Projects state (clean start, zero fake demo projects)
-  const [projects, setProjects] = useState([]);
+  const [storageError, storageWarning] = useState('')
+  const [verify,setVerify]=useState('')
+  const [overlayURL,setOverlayURL]=useState('')
+  const [projects, setProjects] = useState(()=>{
+    try {
+      const rows=JSON.parse(localStorage.getItem(PROJECTS_STORAGE_KEY)||'[]')
+      return Array.isArray(rows)?rows:[]
+    } catch {return []}
+  });
   const [selectedId, setSelectedId] = useState(null);
 
   // Quick Budget Line Inspector (paste project + location from budget PDF)
@@ -346,19 +354,6 @@ export default function ProjectTracker({ inspection }) {
   // Modals & nearby check
   const [pinDropMode, setPinDropMode] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
-  const [showPlanetModal, setShowPlanetModal] = useState(false);
-  const [planetConfig, setPlanetConfig] = useState(() => {
-    try {
-      const saved = localStorage.getItem(PLANET_CONFIG_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : { apiKey: '', instanceId: '', layerName: 'TRUE-COLOR' };
-    } catch {
-      return { apiKey: '', instanceId: '', layerName: 'TRUE-COLOR' };
-    }
-  });
-  const [planetScenes, setPlanetScenes] = useState([]);
-  const [activePlanetScene, setActivePlanetScene] = useState(null);
-  const [loadingPlanet, setLoadingPlanet] = useState(false);
-  const [planetError, setPlanetError] = useState('');
   const [nearbyOsm, setNearbyOsm] = useState(null);
   const [loadingOsm, setLoadingOsm] = useState(false);
   const [toast, setToast] = useState('');
@@ -392,33 +387,47 @@ export default function ProjectTracker({ inspection }) {
   const mapLoadedRef = useRef(false);
   const wardFeaturesCacheRef = useRef([]);
   const importInputRef = useRef(null);
-  const photoInputRef = useRef(null);
+
 
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3000);
   };
 
-  // Load saved projects
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(PROJECTS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) setProjects(parsed);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+  const firstLoad=useRef(projects)
+  useEffect(()=>{
+    if(projects===firstLoad.current)return
+    try{
+      localStorage.setItem(PROJECTS_STORAGE_KEY,JSON.stringify(projects))
+      storageWarning('')
+    }catch{storageWarning('Browser storage full. Recent edits are unsaved. Export your records before closing.')}
+  },[projects])
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
-    } catch {
-      // ignore
-    }
-  }, [projects]);
+  useEffect(()=>()=>{if(overlayURL)URL.revokeObjectURL(overlayURL)},[overlayURL])
+  const clearOverlay=()=>{
+    const map=mapRef.current
+    if(map?.getLayer('field-image'))map.removeLayer('field-image')
+    if(map?.getSource('field-source'))map.removeSource('field-source')
+    setOverlayURL('')
+  }
+  const showOverlay=async (file,coordinates)=>{
+    const map=mapRef.current
+    if(!map||!mapLoadedRef.current)return alert('Map is still loading.')
+    const url=URL.createObjectURL(file)
+    try{
+      const image=new Image()
+      image.src=url
+      await image.decode()
+      if(Math.max(image.width,image.height)>8192)throw Error()
+      clearOverlay()
+      map.addSource('field-source',{type:'image',url,coordinates})
+      map.addLayer({id:'field-image',type:'raster',source:'field-source',paint:{'raster-opacity':0.82}})
+      setOverlayURL(url)
+      map.fitBounds([coordinates[3],coordinates[1]],{padding:48,pitch:0,bearing:0})
+      setVerify('')
+      mainContainerRef.current?.scrollIntoView({block:'center'})
+    }catch{URL.revokeObjectURL(url);alert('Unable to display image. Use a rectified JPEG or PNG up to 8192 pixels per side.')}
+  }
 
   // Load Esri Wayback release catalog
   useEffect(() => {
@@ -760,151 +769,6 @@ export default function ProjectTracker({ inspection }) {
       // ignore during rapid switches
     }
   }, [baseLayerKey, eoxYear, showLabels]);
-
-  // Overlay Live Planet Daily Scene (PSScene 3m / SkySat 50cm) or Planet Insights WMS Instance
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapLoadedRef.current) return;
-
-    try {
-      if (map.getLayer('planet-live-layer')) map.removeLayer('planet-live-layer');
-      if (map.getSource('planet-live-source')) map.removeSource('planet-live-source');
-
-      let tileUrl = '';
-      if (activePlanetScene?.tileUrl) {
-        tileUrl = activePlanetScene.tileUrl;
-      } else if (baseLayerKey === 'planet_wms' && planetConfig.instanceId?.trim()) {
-        const inst = encodeURIComponent(planetConfig.instanceId.trim());
-        const lyr = encodeURIComponent((planetConfig.layerName || 'TRUE-COLOR').trim());
-        tileUrl = `https://services.sentinel-hub.com/ogc/wms/${inst}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=${lyr}&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&SRS=EPSG:3857&FORMAT=image/png&MAXCC=25`;
-      }
-
-      if (tileUrl) {
-        map.addSource('planet-live-source', {
-          type: 'raster',
-          tiles: [tileUrl],
-          tileSize: 256,
-          maxzoom: 19
-        });
-        const beforeId = map.getLayer('labels-layer') ? 'labels-layer' : undefined;
-        map.addLayer({ id: 'planet-live-layer', type: 'raster', source: 'planet-live-source' }, beforeId);
-      }
-    } catch {
-      // ignore during style transitions
-    }
-  }, [activePlanetScene, baseLayerKey, planetConfig]);
-
-  // Save Planet Trial credentials locally & test search over active coordinates
-  const saveAndSearchPlanet = async (e) => {
-    if (e) e.preventDefault();
-    setPlanetError('');
-    try {
-      localStorage.setItem(PLANET_CONFIG_STORAGE_KEY, JSON.stringify(planetConfig));
-    } catch {
-      // ignore
-    }
-
-    const key = (planetConfig.apiKey || '').trim();
-    const inst = (planetConfig.instanceId || '').trim();
-
-    if (!key && !inst) {
-      setActivePlanetScene(null);
-      showToast('Cleared Planet credentials.');
-      return;
-    }
-
-    if (inst && !key) {
-      setBaseLayerKey('planet_wms');
-      setShowPlanetModal(false);
-      showToast('Planet Insights WMS stream activated on 3D map.');
-      return;
-    }
-
-    // Search Planet Data API (PSScene 3m daily & SkySatCollect 50cm) around active map center or inspected site
-    const targetLat = inspectedSite?.lat ?? cursorCoords.lat;
-    const targetLng = inspectedSite?.lng ?? cursorCoords.lng;
-    setLoadingPlanet(true);
-
-    try {
-      const startIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-      const body = {
-        item_types: ['PSScene', 'SkySatCollect'],
-        filter: {
-          type: 'AndFilter',
-          config: [
-            {
-              type: 'GeometryFilter',
-              field_name: 'geometry',
-              config: { type: 'Point', coordinates: [targetLng, targetLat] }
-            },
-            {
-              type: 'DateRangeFilter',
-              field_name: 'acquired',
-              config: { gte: startIso }
-            },
-            {
-              type: 'RangeFilter',
-              field_name: 'cloud_cover',
-              config: { lte: 0.35 }
-            }
-          ]
-        }
-      };
-
-      const res = await fetch('https://api.planet.com/data/v1/quick-search?_sort=acquired%20desc&_page_size=6', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `api-key ${key}`
-        },
-        body: JSON.stringify(body)
-      });
-
-      if (res.status === 401 || res.status === 403) {
-        setPlanetError(
-          'API key rejected or trial lacks live PSScene quota over Nigeria. If using the 30-day Planet Insights trial, paste your Configuration Instance ID below instead.'
-        );
-        setLoadingPlanet(false);
-        return;
-      }
-      if (!res.ok) {
-        setPlanetError(`Planet API returned HTTP ${res.status}. Check your API key or Instance ID.`);
-        setLoadingPlanet(false);
-        return;
-      }
-
-      const data = await res.json();
-      const scenes = (data.features || []).map((f) => {
-        const itemType = f.properties?.item_type || 'PSScene';
-        const acquired = f.properties?.acquired || '';
-        const cloud = typeof f.properties?.cloud_cover === 'number' ? Math.round(f.properties.cloud_cover * 100) : 0;
-        const resLabel = itemType === 'SkySatCollect' ? '50cm SkySat' : '3m PlanetScope Daily';
-        return {
-          id: f.id,
-          itemType,
-          dateLabel: acquired.slice(0, 10),
-          daysAgo: daysAgoFromIso(acquired),
-          cloud,
-          resLabel,
-          tileUrl: `https://tiles.planet.com/data/v1/${itemType}/${f.id}/{z}/{x}/{y}.png?api_key=${encodeURIComponent(key)}`
-        };
-      });
-
-      setPlanetScenes(scenes);
-      if (scenes.length > 0) {
-        setActivePlanetScene(scenes[0]);
-        showToast(`Loaded ${scenes[0].resLabel} capture from ${scenes[0].dateLabel}`);
-      } else {
-        setPlanetError(
-          'Connected to Planet API, but 0 cloud-free scenes were returned for these coordinates (30-day trial keys only unlock Sandbox AOIs until upgraded or approved for NGO quota).'
-        );
-      }
-    } catch {
-      setPlanetError('Network/CORS error contacting api.planet.com. Try using a Planet Insights WMS Instance ID below.');
-    } finally {
-      setLoadingPlanet(false);
-    }
-  };
 
   // Click map to drop a pin when pinDropMode is on
   useEffect(() => {
@@ -1725,22 +1589,10 @@ export default function ProjectTracker({ inspection }) {
     );
   };
 
-  const handleAttachPhoto = (e) => {
-    const file = e.target.files?.[0];
-    if (!file || !selectedProject) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      updateProject(selectedProject.id, {
-        photos: [...(selectedProject.photos || []), { id: Date.now(), name: file.name, dataUrl: reader.result }],
-        checks: { ...(selectedProject.checks || {}), photoAttached: true }
-      });
-      showToast('Evidence photo attached');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
   const deleteProject = (id) => {
+    if(!window.confirm('Remove this project and its locally saved evidence, financial history and reviews? Export any records you need first.'))return
+    clearOverlay()
+    for(const e of projects.find(x=>x.id===id)?.evidence||[])media(e.id,null).catch(()=>showToast('Some media could not be removed.'))
     setProjects((prev) => prev.filter((p) => p.id !== id));
     if (selectedId === id) setSelectedId(null);
     showToast('Project removed');
@@ -1752,7 +1604,7 @@ export default function ProjectTracker({ inspection }) {
       features: projects.map((p) => ({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
-        properties: { ...p, photos: undefined }
+        properties: { ...p, photos: undefined, evidence: undefined, reviews: undefined, ledger: undefined, orders: undefined, scan: undefined, history: undefined }
       }))
     };
     const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json' });
@@ -1861,21 +1713,23 @@ export default function ProjectTracker({ inspection }) {
     <div class="sub">Generated on ${new Date().toLocaleDateString('en-NG')} via NaijaBudget Pro (${projects.length} tracked projects).</div>
     <table>
       <thead>
-        <tr><th>Project</th><th>Location</th><th>Sector & MDA</th><th>Approved</th><th>Released</th><th>Status</th><th>Confidence</th><th>Flags</th></tr>
+        <tr><th>Project</th><th>Location</th><th>Sector & MDA</th><th>Approved</th><th>Released</th><th>Spent</th><th>Milestones / Evidence / Reviews</th><th>Status</th><th>Confidence</th><th>Flags</th></tr>
       </thead>
       <tbody>
         ${projects
           .map((p) => {
             const flags = getRedFlags(p);
+            const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+            p=Object.fromEntries(Object.entries(p).map(([k,v])=>[k,typeof v==='string'?esc(v):v]))
             return `<tr>
               <td><strong>${p.title}</strong><br/><small>${p.lat}, ${p.lng}</small></td>
               <td>${p.state}${p.lga ? ', ' + p.lga : ''}${p.ward ? ' (' + p.ward + ')' : ''}</td>
               <td>${p.sector}<br/><small>${p.mda || ''}</small></td>
               <td>${formatCurrency(p.approved)}</td>
-              <td>${formatCurrency(p.released)}</td>
+              <td>${formatCurrency(p.released)}</td><td>${p.spent==null?"Pending":formatCurrency(p.spent)}</td><td>${p.steps?.filter(x=>x.done).length||0}/${p.steps?.length||0} complete · ${p.evidence?.length||0} observations · ${p.reviews?.length||0} reviews</td>
               <td>${STATUS_META[p.status]?.label || p.status}</td>
               <td>${computeConfidence(p.checks)}%</td>
-              <td class="flag">${flags.join('; ') || 'None'}</td>
+              <td class="flag">${flags.map(esc).join('; ') || 'None'}</td>
             </tr>`;
           })
           .join('')}
@@ -1913,7 +1767,8 @@ export default function ProjectTracker({ inspection }) {
       )}
 
       <input ref={importInputRef} type="file" accept=".csv,.geojson,.json" onChange={handleImportFile} className="hidden" />
-      <input ref={photoInputRef} type="file" accept="image/*" onChange={handleAttachPhoto} className="hidden" />
+      {storageError&&<p role="alert" className="bg-amber-100 text-amber-950 p-3">{storageError}</p>}
+      {verify&&<Verification projects={projects} p={selectedProject||projects[0]} update={updateProject} start={verify} select={setSelectedId} close={()=>setVerify('')} overlay={showOverlay} error={storageError} add={()=>{setVerify('');setShowAddForm(true)}}/>}
 
       <div className="max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-4">
         {/* TOP HEADER */}
@@ -1934,7 +1789,7 @@ export default function ProjectTracker({ inspection }) {
                 </span>
               </div>
               <p className={`text-xs mt-0.5 ${hudMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                Paste any project name and location from a budget document to fly straight into 3D building view, compare past vs. current satellite imagery, and verify delivery remotely.
+                Paste any project name and location from a budget document to fly straight into 3D building view, compare past vs. current satellite imagery, and flag locations for field verification.
               </p>
             </div>
           </div>
@@ -1974,28 +1829,17 @@ export default function ProjectTracker({ inspection }) {
             </button>
             <button
               type="button"
+              onClick={()=>setVerify('Budget')}
+              className="rounded-xl bg-teal-300 px-4 py-2 font-black text-xs text-slate-950">
+              Project verification
+            </button>
+            <button type="button"
               onClick={exportDossierHtml}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border ${
                 hudMode ? 'bg-slate-800 border-slate-700 text-teal-300 hover:bg-slate-700' : 'bg-white border-slate-200 text-teal-700'
               }`}
             >
               <FileDown size={14} /> Dossier
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowPlanetModal(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black border transition-all ${
-                planetConfig.apiKey || planetConfig.instanceId
-                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                  : 'bg-sky-500/15 border-sky-500/40 text-sky-300 hover:bg-sky-500/25'
-              }`}
-            >
-              <KeyRound size={14} />{' '}
-              {activePlanetScene
-                ? `Planet Live (${activePlanetScene.dateLabel})`
-                : planetConfig.instanceId
-                ? 'Planet Trial Active'
-                : 'Planet 30-Day Trial'}
             </button>
             <button
               type="button"
@@ -2455,6 +2299,7 @@ export default function ProjectTracker({ inspection }) {
               }
             >
               {/* MAIN 3D CURRENT MAP */}
+              {overlayURL&&<button className="absolute top-4 left-12 z-50 px-4 py-2 text-white bg-teal-800 rounded-xl" onClick={clearOverlay}>Remove field overlay</button>}
               <div ref={mainContainerRef} role="region" aria-label="Interactive project map" className={`w-full h-full ${pinDropMode ? 'cursor-crosshair' : ''}`} />
 
               {/* TACTICAL GOD'S EYE TARGET RETICLE & CORNER BRACKETS (FULL-SCREEN COMMAND MODE) */}
@@ -2684,6 +2529,7 @@ export default function ProjectTracker({ inspection }) {
                   </button>
                 </div>
 
+                <button className="w-full bg-teal-300 text-slate-950 font-bold rounded-xl py-2" onClick={()=>setVerify('Budget')}>Verify this project</button>
                 {getRedFlags(selectedProject).length > 0 && (
                   <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/40 text-red-300 space-y-1">
                     <div className="text-xs font-black flex items-center gap-1.5">
@@ -2773,10 +2619,10 @@ export default function ProjectTracker({ inspection }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => photoInputRef.current?.click()}
+                    onClick={() => setVerify("Evidence")}
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs font-bold"
                   >
-                    <Camera size={13} /> Photo
+                    <Camera size={13} /> Evidence
                   </button>
                 </div>
 
@@ -3082,163 +2928,6 @@ export default function ProjectTracker({ inspection }) {
                 >
                   <CheckCircle2 size={14} className="text-teal-400" /> Save Project Pin
                 </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* PLANET 30-DAY FREE TRIAL & DAILY SATELLITE API MODAL */}
-      {showPlanetModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[1250] flex items-center justify-center p-4">
-          <div className="bg-slate-900 text-slate-100 border border-teal-500/40 w-full max-w-xl rounded-[28px] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-            <div className="bg-slate-950 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Satellite size={18} className="text-sky-400" />
-                <div>
-                  <h3 className="font-black text-base">Connect Planet 30-Day Trial / Daily Satellite API</h3>
-                  <p className="text-[11px] text-slate-400">
-                    Stream PlanetScope (3m daily), SkySat (50cm), or Planet Insights WMS layers onto Eagle Eye
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPlanetModal(false)}
-                className="p-1.5 hover:bg-white/10 rounded-xl text-slate-400 hover:text-white"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={saveAndSearchPlanet} className="p-6 space-y-4 overflow-y-auto text-xs">
-              {/* Step-by-step quick signup card */}
-              <div className="p-4 rounded-2xl bg-sky-500/10 border border-sky-500/30 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-black text-sky-300 uppercase tracking-wider text-[11px]">
-                    How to Activate Your Free 30-Day Trial (No Credit Card)
-                  </span>
-                  <a
-                    href="https://www.planet.com/products/planet-insights-platform/"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-[11px] inline-flex items-center gap-1"
-                  >
-                    1. Sign Up on Planet <ExternalLink size={11} />
-                  </a>
-                </div>
-                <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
-                  <li>Click <strong>Sign Up on Planet</strong> above and register with your organization email, then verify your inbox.</li>
-                  <li>
-                    Log in to <a href="https://insights.planet.com/" target="_blank" rel="noreferrer" className="text-sky-300 underline">insights.planet.com</a>. For instant live map streaming on the 30-day trial, open <strong>Configuration Utility</strong>, create a configuration, and copy its <strong>Instance ID</strong> below.
-                  </li>
-                  <li>
-                    Or, if you have a <strong>Planet API Key (PLAK...)</strong> with PlanetScope/NGO quota, paste it below to search daily 3m and 50cm captures.
-                  </li>
-                </ol>
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-300 block mb-1">
-                  Option A: Planet Insights / Sentinel Hub Instance ID (Recommended for 30-Day Free Trial)
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    type="text"
-                    value={planetConfig.instanceId}
-                    onChange={(e) => setPlanetConfig({ ...planetConfig, instanceId: e.target.value })}
-                    placeholder="e.g. a1b2c3d4-e5f6-7890-abcd-1234567890ef"
-                    className="sm:col-span-2 px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl font-mono text-xs text-white outline-none focus:border-sky-400"
-                  />
-                  <input
-                    type="text"
-                    value={planetConfig.layerName}
-                    onChange={(e) => setPlanetConfig({ ...planetConfig, layerName: e.target.value })}
-                    placeholder="Layer (TRUE-COLOR)"
-                    className="px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl font-mono text-xs text-white outline-none focus:border-sky-400"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-300 block mb-1">
-                  Option B: Planet Data API Key (PLAK... for Daily 3m PlanetScope / 50cm SkySat)
-                </label>
-                <input
-                  type="password"
-                  value={planetConfig.apiKey}
-                  onChange={(e) => setPlanetConfig({ ...planetConfig, apiKey: e.target.value })}
-                  placeholder="Paste PLAK... API key (stored only in your browser)"
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl font-mono text-xs text-white outline-none focus:border-teal-400"
-                />
-              </div>
-
-              {planetError && (
-                <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 leading-relaxed">
-                  {planetError}
-                </div>
-              )}
-
-              {planetScenes.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="font-black text-teal-300">
-                    Recent Planet Captures at ({(inspectedSite?.lat ?? cursorCoords.lat).toFixed(4)}, {(inspectedSite?.lng ?? cursorCoords.lng).toFixed(4)}):
-                  </p>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {planetScenes.map((sc) => (
-                      <button
-                        key={sc.id}
-                        type="button"
-                        onClick={() => {
-                          setActivePlanetScene(sc);
-                          showToast(`Streaming ${sc.resLabel} (${sc.dateLabel}) on 3D map`);
-                        }}
-                        className={`w-full text-left px-3 py-2 rounded-xl border flex items-center justify-between ${
-                          activePlanetScene?.id === sc.id
-                            ? 'bg-teal-500/20 border-teal-400 text-teal-200'
-                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
-                        }`}
-                      >
-                        <span className="font-bold">{sc.dateLabel} · {sc.resLabel}</span>
-                        <span className="font-mono text-[10px] text-emerald-300">{sc.daysAgo}d ago · {sc.cloud}% cloud</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlanetConfig({ apiKey: '', instanceId: '', layerName: 'TRUE-COLOR' });
-                    setActivePlanetScene(null);
-                    setPlanetScenes([]);
-                    setPlanetError('');
-                    localStorage.removeItem(PLANET_CONFIG_STORAGE_KEY);
-                    if (baseLayerKey === 'planet_wms') setBaseLayerKey('google_hybrid');
-                    showToast('Planet layer disconnected');
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold"
-                >
-                  Clear / Disconnect
-                </button>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowPlanetModal(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold"
-                  >
-                    Close
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loadingPlanet}
-                    className="px-5 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-black"
-                  >
-                    {loadingPlanet ? 'Connecting...' : 'Connect & Load Imagery'}
-                  </button>
-                </div>
               </div>
             </form>
           </div>
