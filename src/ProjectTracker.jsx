@@ -33,7 +33,8 @@ import {
   Minimize2,
   Globe,
   Play,
-  Square
+  Square,
+  KeyRound
 } from 'lucide-react';
 import {
   STATES,
@@ -45,6 +46,7 @@ import {
 } from './sample-data';
 
 const PROJECTS_STORAGE_KEY = 'naijabudget_projects_v1';
+const PLANET_CONFIG_STORAGE_KEY = 'naijabudget_planet_config_v1';
 
 const GRID3_BASE = 'https://services3.arcgis.com/BU6Aadhn6tbBEdyk/arcgis/rest/services';
 const WAYBACK_CONFIG_URL = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json';
@@ -344,6 +346,19 @@ export default function ProjectTracker({ inspection }) {
   // Modals & nearby check
   const [pinDropMode, setPinDropMode] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showPlanetModal, setShowPlanetModal] = useState(false);
+  const [planetConfig, setPlanetConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem(PLANET_CONFIG_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : { apiKey: '', instanceId: '', layerName: 'TRUE-COLOR' };
+    } catch {
+      return { apiKey: '', instanceId: '', layerName: 'TRUE-COLOR' };
+    }
+  });
+  const [planetScenes, setPlanetScenes] = useState([]);
+  const [activePlanetScene, setActivePlanetScene] = useState(null);
+  const [loadingPlanet, setLoadingPlanet] = useState(false);
+  const [planetError, setPlanetError] = useState('');
   const [nearbyOsm, setNearbyOsm] = useState(null);
   const [loadingOsm, setLoadingOsm] = useState(false);
   const [toast, setToast] = useState('');
@@ -745,6 +760,151 @@ export default function ProjectTracker({ inspection }) {
       // ignore during rapid switches
     }
   }, [baseLayerKey, eoxYear, showLabels]);
+
+  // Overlay Live Planet Daily Scene (PSScene 3m / SkySat 50cm) or Planet Insights WMS Instance
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+
+    try {
+      if (map.getLayer('planet-live-layer')) map.removeLayer('planet-live-layer');
+      if (map.getSource('planet-live-source')) map.removeSource('planet-live-source');
+
+      let tileUrl = '';
+      if (activePlanetScene?.tileUrl) {
+        tileUrl = activePlanetScene.tileUrl;
+      } else if (baseLayerKey === 'planet_wms' && planetConfig.instanceId?.trim()) {
+        const inst = encodeURIComponent(planetConfig.instanceId.trim());
+        const lyr = encodeURIComponent((planetConfig.layerName || 'TRUE-COLOR').trim());
+        tileUrl = `https://services.sentinel-hub.com/ogc/wms/${inst}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=${lyr}&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&SRS=EPSG:3857&FORMAT=image/png&MAXCC=25`;
+      }
+
+      if (tileUrl) {
+        map.addSource('planet-live-source', {
+          type: 'raster',
+          tiles: [tileUrl],
+          tileSize: 256,
+          maxzoom: 19
+        });
+        const beforeId = map.getLayer('labels-layer') ? 'labels-layer' : undefined;
+        map.addLayer({ id: 'planet-live-layer', type: 'raster', source: 'planet-live-source' }, beforeId);
+      }
+    } catch {
+      // ignore during style transitions
+    }
+  }, [activePlanetScene, baseLayerKey, planetConfig]);
+
+  // Save Planet Trial credentials locally & test search over active coordinates
+  const saveAndSearchPlanet = async (e) => {
+    if (e) e.preventDefault();
+    setPlanetError('');
+    try {
+      localStorage.setItem(PLANET_CONFIG_STORAGE_KEY, JSON.stringify(planetConfig));
+    } catch {
+      // ignore
+    }
+
+    const key = (planetConfig.apiKey || '').trim();
+    const inst = (planetConfig.instanceId || '').trim();
+
+    if (!key && !inst) {
+      setActivePlanetScene(null);
+      showToast('Cleared Planet credentials.');
+      return;
+    }
+
+    if (inst && !key) {
+      setBaseLayerKey('planet_wms');
+      setShowPlanetModal(false);
+      showToast('Planet Insights WMS stream activated on 3D map.');
+      return;
+    }
+
+    // Search Planet Data API (PSScene 3m daily & SkySatCollect 50cm) around active map center or inspected site
+    const targetLat = inspectedSite?.lat ?? cursorCoords.lat;
+    const targetLng = inspectedSite?.lng ?? cursorCoords.lng;
+    setLoadingPlanet(true);
+
+    try {
+      const startIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const body = {
+        item_types: ['PSScene', 'SkySatCollect'],
+        filter: {
+          type: 'AndFilter',
+          config: [
+            {
+              type: 'GeometryFilter',
+              field_name: 'geometry',
+              config: { type: 'Point', coordinates: [targetLng, targetLat] }
+            },
+            {
+              type: 'DateRangeFilter',
+              field_name: 'acquired',
+              config: { gte: startIso }
+            },
+            {
+              type: 'RangeFilter',
+              field_name: 'cloud_cover',
+              config: { lte: 0.35 }
+            }
+          ]
+        }
+      };
+
+      const res = await fetch('https://api.planet.com/data/v1/quick-search?_sort=acquired%20desc&_page_size=6', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `api-key ${key}`
+        },
+        body: JSON.stringify(body)
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        setPlanetError(
+          'API key rejected or trial lacks live PSScene quota over Nigeria. If using the 30-day Planet Insights trial, paste your Configuration Instance ID below instead.'
+        );
+        setLoadingPlanet(false);
+        return;
+      }
+      if (!res.ok) {
+        setPlanetError(`Planet API returned HTTP ${res.status}. Check your API key or Instance ID.`);
+        setLoadingPlanet(false);
+        return;
+      }
+
+      const data = await res.json();
+      const scenes = (data.features || []).map((f) => {
+        const itemType = f.properties?.item_type || 'PSScene';
+        const acquired = f.properties?.acquired || '';
+        const cloud = typeof f.properties?.cloud_cover === 'number' ? Math.round(f.properties.cloud_cover * 100) : 0;
+        const resLabel = itemType === 'SkySatCollect' ? '50cm SkySat' : '3m PlanetScope Daily';
+        return {
+          id: f.id,
+          itemType,
+          dateLabel: acquired.slice(0, 10),
+          daysAgo: daysAgoFromIso(acquired),
+          cloud,
+          resLabel,
+          tileUrl: `https://tiles.planet.com/data/v1/${itemType}/${f.id}/{z}/{x}/{y}.png?api_key=${encodeURIComponent(key)}`
+        };
+      });
+
+      setPlanetScenes(scenes);
+      if (scenes.length > 0) {
+        setActivePlanetScene(scenes[0]);
+        showToast(`Loaded ${scenes[0].resLabel} capture from ${scenes[0].dateLabel}`);
+      } else {
+        setPlanetError(
+          'Connected to Planet API, but 0 cloud-free scenes were returned for these coordinates (30-day trial keys only unlock Sandbox AOIs until upgraded or approved for NGO quota).'
+        );
+      }
+    } catch {
+      setPlanetError('Network/CORS error contacting api.planet.com. Try using a Planet Insights WMS Instance ID below.');
+    } finally {
+      setLoadingPlanet(false);
+    }
+  };
 
   // Click map to drop a pin when pinDropMode is on
   useEffect(() => {
@@ -1820,6 +1980,22 @@ export default function ProjectTracker({ inspection }) {
               }`}
             >
               <FileDown size={14} /> Dossier
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPlanetModal(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black border transition-all ${
+                planetConfig.apiKey || planetConfig.instanceId
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                  : 'bg-sky-500/15 border-sky-500/40 text-sky-300 hover:bg-sky-500/25'
+              }`}
+            >
+              <KeyRound size={14} />{' '}
+              {activePlanetScene
+                ? `Planet Live (${activePlanetScene.dateLabel})`
+                : planetConfig.instanceId
+                ? 'Planet Trial Active'
+                : 'Planet 30-Day Trial'}
             </button>
             <button
               type="button"
@@ -2906,6 +3082,163 @@ export default function ProjectTracker({ inspection }) {
                 >
                   <CheckCircle2 size={14} className="text-teal-400" /> Save Project Pin
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* PLANET 30-DAY FREE TRIAL & DAILY SATELLITE API MODAL */}
+      {showPlanetModal && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[1250] flex items-center justify-center p-4">
+          <div className="bg-slate-900 text-slate-100 border border-teal-500/40 w-full max-w-xl rounded-[28px] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="bg-slate-950 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Satellite size={18} className="text-sky-400" />
+                <div>
+                  <h3 className="font-black text-base">Connect Planet 30-Day Trial / Daily Satellite API</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Stream PlanetScope (3m daily), SkySat (50cm), or Planet Insights WMS layers onto Eagle Eye
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPlanetModal(false)}
+                className="p-1.5 hover:bg-white/10 rounded-xl text-slate-400 hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={saveAndSearchPlanet} className="p-6 space-y-4 overflow-y-auto text-xs">
+              {/* Step-by-step quick signup card */}
+              <div className="p-4 rounded-2xl bg-sky-500/10 border border-sky-500/30 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-sky-300 uppercase tracking-wider text-[11px]">
+                    How to Activate Your Free 30-Day Trial (No Credit Card)
+                  </span>
+                  <a
+                    href="https://www.planet.com/products/planet-insights-platform/"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-[11px] inline-flex items-center gap-1"
+                  >
+                    1. Sign Up on Planet <ExternalLink size={11} />
+                  </a>
+                </div>
+                <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
+                  <li>Click <strong>Sign Up on Planet</strong> above and register with your organization email, then verify your inbox.</li>
+                  <li>
+                    Log in to <a href="https://insights.planet.com/" target="_blank" rel="noreferrer" className="text-sky-300 underline">insights.planet.com</a>. For instant live map streaming on the 30-day trial, open <strong>Configuration Utility</strong>, create a configuration, and copy its <strong>Instance ID</strong> below.
+                  </li>
+                  <li>
+                    Or, if you have a <strong>Planet API Key (PLAK...)</strong> with PlanetScope/NGO quota, paste it below to search daily 3m and 50cm captures.
+                  </li>
+                </ol>
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-300 block mb-1">
+                  Option A: Planet Insights / Sentinel Hub Instance ID (Recommended for 30-Day Free Trial)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={planetConfig.instanceId}
+                    onChange={(e) => setPlanetConfig({ ...planetConfig, instanceId: e.target.value })}
+                    placeholder="e.g. a1b2c3d4-e5f6-7890-abcd-1234567890ef"
+                    className="sm:col-span-2 px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl font-mono text-xs text-white outline-none focus:border-sky-400"
+                  />
+                  <input
+                    type="text"
+                    value={planetConfig.layerName}
+                    onChange={(e) => setPlanetConfig({ ...planetConfig, layerName: e.target.value })}
+                    placeholder="Layer (TRUE-COLOR)"
+                    className="px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl font-mono text-xs text-white outline-none focus:border-sky-400"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-300 block mb-1">
+                  Option B: Planet Data API Key (PLAK... for Daily 3m PlanetScope / 50cm SkySat)
+                </label>
+                <input
+                  type="password"
+                  value={planetConfig.apiKey}
+                  onChange={(e) => setPlanetConfig({ ...planetConfig, apiKey: e.target.value })}
+                  placeholder="Paste PLAK... API key (stored only in your browser)"
+                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl font-mono text-xs text-white outline-none focus:border-teal-400"
+                />
+              </div>
+
+              {planetError && (
+                <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 leading-relaxed">
+                  {planetError}
+                </div>
+              )}
+
+              {planetScenes.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="font-black text-teal-300">
+                    Recent Planet Captures at ({(inspectedSite?.lat ?? cursorCoords.lat).toFixed(4)}, {(inspectedSite?.lng ?? cursorCoords.lng).toFixed(4)}):
+                  </p>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {planetScenes.map((sc) => (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() => {
+                          setActivePlanetScene(sc);
+                          showToast(`Streaming ${sc.resLabel} (${sc.dateLabel}) on 3D map`);
+                        }}
+                        className={`w-full text-left px-3 py-2 rounded-xl border flex items-center justify-between ${
+                          activePlanetScene?.id === sc.id
+                            ? 'bg-teal-500/20 border-teal-400 text-teal-200'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <span className="font-bold">{sc.dateLabel} · {sc.resLabel}</span>
+                        <span className="font-mono text-[10px] text-emerald-300">{sc.daysAgo}d ago · {sc.cloud}% cloud</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlanetConfig({ apiKey: '', instanceId: '', layerName: 'TRUE-COLOR' });
+                    setActivePlanetScene(null);
+                    setPlanetScenes([]);
+                    setPlanetError('');
+                    localStorage.removeItem(PLANET_CONFIG_STORAGE_KEY);
+                    if (baseLayerKey === 'planet_wms') setBaseLayerKey('google_hybrid');
+                    showToast('Planet layer disconnected');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold"
+                >
+                  Clear / Disconnect
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPlanetModal(false)}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loadingPlanet}
+                    className="px-5 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-black"
+                  >
+                    {loadingPlanet ? 'Connecting...' : 'Connect & Load Imagery'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
