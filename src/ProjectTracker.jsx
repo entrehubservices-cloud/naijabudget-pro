@@ -28,7 +28,12 @@ import {
   RotateCw,
   Columns2,
   Mountain,
-  ClipboardPaste
+  ClipboardPaste,
+  Maximize2,
+  Minimize2,
+  Globe,
+  Play,
+  Square
 } from 'lucide-react';
 import {
   STATES,
@@ -320,6 +325,10 @@ export default function ProjectTracker({ inspection }) {
   const [enableTerrain, setEnableTerrain] = useState(false);
   const [show3DBuildings, setShow3DBuildings] = useState(true);
   const [orbiting, setOrbiting] = useState(false);
+  const [godEyeMode, setGodEyeMode] = useState(false);
+  const [globeView, setGlobeView] = useState(false);
+  const [tourActive, setTourActive] = useState(false);
+  const [tourLabel, setTourLabel] = useState('');
   const [compareMode, setCompareMode] = useState(false);
   const [splitPct, setSplitPct] = useState(50);
 
@@ -577,6 +586,99 @@ export default function ProjectTracker({ inspection }) {
       if (orbitFrameRef.current) cancelAnimationFrame(orbitFrameRef.current);
     };
   }, [orbiting]);
+
+  // Full-Screen God's Eye Command Mode: resize map & support Escape key
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      mapRef.current?.resize();
+      beforeMapRef.current?.resize();
+    }, 60);
+    const onKey = (e) => {
+      if (e.key === 'Escape' && godEyeMode) setGodEyeMode(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [godEyeMode]);
+
+  // 3D Globe / Orbital Altitude Projection Toggle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    try {
+      if (typeof map.setProjection === 'function') {
+        map.setProjection({ type: globeView ? 'globe' : 'mercator' });
+      }
+    } catch {
+      // Fallback gracefully on MapLibre v4
+    }
+    if (globeView) {
+      map.flyTo({
+        center: [8.6753, 9.082],
+        zoom: 3.1,
+        pitch: 42,
+        bearing: -15,
+        duration: 1400
+      });
+    } else if (inspectedSite) {
+      map.flyTo({
+        center: [inspectedSite.lng, inspectedSite.lat],
+        zoom: 17.8,
+        pitch: is3D ? 58 : 0,
+        bearing: -20,
+        duration: 1200
+      });
+    }
+  }, [globeView]);
+
+  // Auto 3D Fly-Over Tour across tracked projects (or Nigerian civic hubs if none saved yet)
+  useEffect(() => {
+    if (!tourActive || !mapRef.current) {
+      setTourLabel('');
+      return;
+    }
+
+    const stops =
+      projects.length > 0
+        ? projects.map((p) => ({
+            title: p.title,
+            subtitle: `${p.state || 'Nigeria'}${p.lga ? ` · ${p.lga}` : ''} · ${formatShortCurrency(p.approved || 0)}`,
+            lat: p.lat,
+            lng: p.lng,
+            zoom: 17.8,
+            projectId: p.id
+          }))
+        : [
+            { title: 'Kaduna State Civic Hub (Chikun / Rido)', subtitle: 'Kaduna · Budget Monitoring Corridor', lat: 10.4563, lng: 7.5251, zoom: 16.8 },
+            { title: 'Abuja Federal Capital Territory', subtitle: 'FCT · National Civic & Budget Centre', lat: 9.0579, lng: 7.4951, zoom: 16.5 },
+            { title: 'Lagos State Metropolitan Corridor', subtitle: 'Lagos · Public Infrastructure Watch', lat: 6.5244, lng: 3.3792, zoom: 16.5 },
+            { title: 'Kano State Civic & Education Hub', subtitle: 'Kano · Northern Budget Accountability', lat: 12.0022, lng: 8.592, zoom: 16.5 }
+          ];
+
+    let idx = 0;
+    const flyToStop = () => {
+      const stop = stops[idx % stops.length];
+      setTourLabel(`${idx % stops.length + 1}/${stops.length}: ${stop.title}`);
+      if (stop.projectId) setSelectedId(stop.projectId);
+      mapRef.current?.flyTo({
+        center: [stop.lng, stop.lat],
+        zoom: stop.zoom,
+        pitch: 60,
+        bearing: ((idx * 55) % 360) - 180,
+        speed: 0.9,
+        curve: 1.45,
+        essential: true
+      });
+      fetch3DBuildingsAt(stop.lat, stop.lng);
+      idx += 1;
+    };
+
+    flyToStop();
+    const interval = setInterval(flyToStop, 7500);
+    return () => clearInterval(interval);
+  }, [tourActive, projects]);
 
   // Toggle 3D Pitch
   useEffect(() => {
@@ -2060,6 +2162,31 @@ export default function ProjectTracker({ inspection }) {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setGlobeView(!globeView)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                    globeView ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-slate-800 border-slate-700 text-sky-300'
+                  }`}
+                >
+                  <Globe size={12} /> 3D Globe
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTourActive(!tourActive)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                    tourActive ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 border-slate-700 text-amber-300'
+                  }`}
+                >
+                  {tourActive ? <Square size={11} /> : <Play size={11} />} {tourActive ? 'Stop Tour' : '3D Fly-Over Tour'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGodEyeMode(!godEyeMode)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-emerald-500 hover:bg-emerald-400 text-slate-950 border border-emerald-400 shadow-sm"
+                >
+                  <Maximize2 size={12} /> God&rsquo;s Eye Full Screen
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowLabels(!showLabels)}
                   className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
                     showLabels ? 'bg-slate-800 border-teal-500/40 text-teal-300' : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -2143,10 +2270,106 @@ export default function ProjectTracker({ inspection }) {
               </div>
             </div>
 
-            {/* 3D SATELLITE VIEWPORT + SYNCED BEFORE/AFTER SWIPE OVERLAY */}
-            <div className="relative rounded-3xl overflow-hidden border border-slate-700/80 shadow-2xl h-[500px] md:h-[580px] select-none">
+            {/* 3D SATELLITE VIEWPORT + GOD'S EYE FULL-SCREEN COMMAND MODE + SYNCED BEFORE/AFTER SWIPE */}
+            <div
+              className={
+                godEyeMode
+                  ? 'fixed inset-0 z-[1100] bg-slate-950 select-none'
+                  : 'relative rounded-3xl overflow-hidden border border-slate-700/80 shadow-2xl h-[500px] md:h-[580px] select-none'
+              }
+            >
               {/* MAIN 3D CURRENT MAP */}
               <div ref={mainContainerRef} role="region" aria-label="Interactive project map" className={`w-full h-full ${pinDropMode ? 'cursor-crosshair' : ''}`} />
+
+              {/* TACTICAL GOD'S EYE TARGET RETICLE & CORNER BRACKETS (FULL-SCREEN COMMAND MODE) */}
+              {godEyeMode && (
+                <>
+                  <div className="pointer-events-none absolute inset-4 z-20">
+                    <span className="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-teal-400/70" />
+                    <span className="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-teal-400/70" />
+                    <span className="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-teal-400/70" />
+                    <span className="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-teal-400/70" />
+                  </div>
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-20">
+                    <div className="relative w-14 h-14">
+                      <span className="absolute inset-x-0 top-1/2 h-px bg-teal-400/45" />
+                      <span className="absolute inset-y-0 left-1/2 w-px bg-teal-400/45" />
+                      <span className="absolute inset-3 rounded-full border border-teal-400/60" />
+                    </div>
+                  </div>
+
+                  {/* FLOATING TOP-RIGHT GOD'S EYE COMMAND CONTROLS */}
+                  <div className="absolute top-4 right-4 z-30 flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setGlobeView(!globeView)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-black border backdrop-blur flex items-center gap-1.5 ${
+                        globeView ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-slate-950/85 text-sky-300 border-sky-500/40 hover:bg-slate-900'
+                      }`}
+                    >
+                      <Globe size={13} /> 3D Globe
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrbiting(!orbiting)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-black border backdrop-blur flex items-center gap-1.5 ${
+                        orbiting ? 'bg-teal-500 text-slate-950 border-teal-400' : 'bg-slate-950/85 text-teal-300 border-teal-500/40 hover:bg-slate-900'
+                      }`}
+                    >
+                      <RotateCw size={13} className={orbiting ? 'animate-spin' : ''} /> 360° Orbit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTourActive(!tourActive)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-black border backdrop-blur flex items-center gap-1.5 ${
+                        tourActive ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-950/85 text-amber-300 border-amber-500/40 hover:bg-slate-900'
+                      }`}
+                    >
+                      {tourActive ? <Square size={12} /> : <Play size={12} />} {tourActive ? 'Stop Tour' : 'Fly-Over Tour'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        captureSiteSnapshot(
+                          inspectedSite?.title || selectedProject?.title || 'Gods Eye Target',
+                          cursorCoords.lat,
+                          cursorCoords.lng
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-xl text-xs font-black bg-slate-950/85 hover:bg-slate-900 text-sky-300 border border-sky-500/40 backdrop-blur flex items-center gap-1.5"
+                    >
+                      <Camera size={13} /> Snapshot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGodEyeMode(false)}
+                      className="px-3.5 py-1.5 rounded-xl text-xs font-black bg-red-500 hover:bg-red-400 text-white shadow-lg flex items-center gap-1.5"
+                    >
+                      <Minimize2 size={13} /> Exit God&rsquo;s Eye (ESC)
+                    </button>
+                  </div>
+
+                  {/* FLOATING BOTTOM-LEFT TARGET DOSSIER CARD */}
+                  {(inspectedSite || selectedProject || tourLabel) && (
+                    <div className="absolute bottom-5 left-5 z-30 max-w-sm bg-slate-950/90 backdrop-blur border border-teal-500/40 rounded-2xl p-3.5 shadow-2xl space-y-1">
+                      <div className="font-mono text-[10px] uppercase tracking-widest text-teal-400 font-bold">
+                        {tourActive ? `AUTO FLY-OVER · ${tourLabel}` : "GOD'S EYE ACTIVE TARGET"}
+                      </div>
+                      <div className="text-sm font-black text-white leading-snug">
+                        {selectedProject?.title || inspectedSite?.title || 'Nigeria Civic Surveillance'}
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-300">
+                        {cursorCoords.lat.toFixed(6)}°N, {cursorCoords.lng.toFixed(6)}°E · Z{cursorCoords.zoom} · Tilt {cursorCoords.pitch}°
+                      </div>
+                      {freshCapture?.latest && (
+                        <div className="font-mono text-[10px] text-emerald-300 pt-1">
+                          Latest Sentinel-2 Pass: {freshCapture.latest.dateLabel} ({freshCapture.latest.daysAgo}d ago · {freshCapture.latest.cloudCover ?? 0}% cloud)
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
 
               {/* SYNCED HISTORICAL WAYBACK "BEFORE" LAYER (CLIPPED BY SLIDER) */}
               {compareMode && (
@@ -2192,9 +2415,15 @@ export default function ProjectTracker({ inspection }) {
                 <div className="bg-slate-950/85 backdrop-blur border border-teal-500/40 text-teal-300 px-3 py-1 rounded-xl font-mono text-[11px] font-bold shadow-lg flex items-center gap-2">
                   <Compass size={13} className="text-teal-400" />
                   <span>
-                    {cursorCoords.lat.toFixed(4)}°N, {cursorCoords.lng.toFixed(4)}°E | Z{cursorCoords.zoom} | Tilt {cursorCoords.pitch}°
+                    {godEyeMode ? "GOD'S EYE | " : ''}
+                    {cursorCoords.lat.toFixed(5)}°N, {cursorCoords.lng.toFixed(5)}°E | Z{cursorCoords.zoom} | Tilt {cursorCoords.pitch}°
                   </span>
                 </div>
+                {tourActive && tourLabel && !godEyeMode && (
+                  <div className="bg-amber-500/90 text-slate-950 px-3 py-1 rounded-xl text-[11px] font-black shadow-lg">
+                    Tour: {tourLabel}
+                  </div>
+                )}
                 {loadingGeo && (
                   <div className="bg-slate-950/85 backdrop-blur border border-sky-500/40 text-sky-300 px-3 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1.5">
                     <RefreshCw size={12} className="animate-spin" /> {loadingGeo}
