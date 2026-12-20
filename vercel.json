@@ -38,6 +38,9 @@
   "functions": {
     "api/change.js": {
       "maxDuration": 60
+    },
+    "api/sentinel-report.js": {
+      "maxDuration": 30
     }
   }
 }

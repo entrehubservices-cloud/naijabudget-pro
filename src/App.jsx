@@ -1,11 +1,12 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { LayoutDashboard, FileSpreadsheet, Satellite } from 'lucide-react';
+import { LayoutDashboard, FileSpreadsheet, Satellite, ShieldCheck } from 'lucide-react';
 import SignInScreen from './SignInScreen';
 
 const BudgetAnalyzerApp = lazy(() => import('./budget-analyzer'));
 const QuarterlyBPR = lazy(() => import('./QuarterlyBPR'));
 
 const ProjectTracker = lazy(() => import('./EagleEye'));
+const AdminDashboard = lazy(() => import('./AdminDashboard'));
 
 const USER_STORAGE_KEY = 'naijabudget_user_v2';
 export default function App() {
@@ -111,6 +112,18 @@ export default function App() {
             >
               <Satellite size={14} /> Eagle Eye 3D Watch
             </button>
+            <button
+              type="button"
+              disabled={sample} aria-current={activeSuite === 'admin' ? 'page' : undefined}
+              onClick={() => setActiveSuite('admin')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${
+                activeSuite === 'admin'
+                  ? 'bg-teal-500 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <ShieldCheck size={14} /> Admin Console
+            </button>
           </div>
           {sample && <button type="button" onClick={() => { setSample(false); setUser(null); }} className="shrink-0 rounded-lg px-3 py-2 text-sm text-white">Exit sample</button>}
           <span className="hidden md:inline-block text-[11px] font-semibold text-slate-400 shrink-0">
@@ -124,6 +137,7 @@ export default function App() {
           {activeSuite === 'analyzer' && <BudgetAnalyzerApp sample={sample} onInspect={openInspection} />}
           {activeSuite === 'bpr' && <QuarterlyBPR />}
           {activeSuite === 'eagle_eye' && <ProjectTracker inspection={inspection} />}
+          {activeSuite === 'admin' && <AdminDashboard onInspectSite={openInspection} />}
         </Suspense>
       </main>
     </div>

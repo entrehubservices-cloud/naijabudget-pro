@@ -319,6 +319,8 @@ export default function ProjectTracker({ inspection }) {
   const [locationCandidates, setLocationCandidates] = useState([]);
   const [freshCapture, setFreshCapture] = useState(null);
   const [loadingFreshCapture, setLoadingFreshCapture] = useState(false);
+  const [aiReport, setAiReport] = useState(null);
+  const [loadingAiReport, setLoadingAiReport] = useState(false);
   const [siteSnapshots, setSiteSnapshots] = useState([]);
 
   // Navigation & drill-down state (no default state: user chooses explicitly)
@@ -922,6 +924,18 @@ export default function ProjectTracker({ inspection }) {
           typeof f.properties?.['eo:cloud_cover'] === 'number'
             ? Number(f.properties['eo:cloud_cover'].toFixed(1))
             : null,
+        vegPct:
+          typeof f.properties?.['s2:vegetation_percentage'] === 'number'
+            ? Number(f.properties['s2:vegetation_percentage'].toFixed(1))
+            : null,
+        bareBuiltPct:
+          typeof f.properties?.['s2:not_vegetated_percentage'] === 'number'
+            ? Number(f.properties['s2:not_vegetated_percentage'].toFixed(1))
+            : null,
+        waterPct:
+          typeof f.properties?.['s2:water_percentage'] === 'number'
+            ? Number(f.properties['s2:water_percentage'].toFixed(1))
+            : null,
         thumbnail: f.assets?.thumbnail?.href || ''
       }));
     };
@@ -950,6 +964,39 @@ export default function ProjectTracker({ inspection }) {
       setFreshCapture({ error: 'Could not reach Sentinel-2 live archive right now.', lat, lng });
     } finally {
       setLoadingFreshCapture(false);
+    }
+  };
+
+  // Run Eagle Eye AI Agent on the latest Sentinel-2 pass metadata + site context
+  const generateAiSentinelReport = async () => {
+    if (!inspectedSite) return;
+    setLoadingAiReport(true);
+    setAiReport(null);
+    try {
+      const res = await fetch('/api/sentinel-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectTitle: inspectedSite.title,
+          locationText: inspectedSite.locationText,
+          lat: inspectedSite.lat,
+          lng: inspectedSite.lng,
+          approvedBudget: inspectedSite.approved || 0,
+          buildingCount,
+          latestPass: freshCapture?.latest || null,
+          passes: freshCapture?.passes || []
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'AI agent failed.');
+      setAiReport(data);
+    } catch (e) {
+      setAiReport({
+        provider: 'Error',
+        report: e.message || 'Could not generate AI report right now. Please try again.'
+      });
+    } finally {
+      setLoadingAiReport(false);
     }
   };
 
@@ -2026,15 +2073,40 @@ export default function ProjectTracker({ inspection }) {
                   </p>
                 )}
 
-                <a
-                  href={`https://browser.dataspace.copernicus.eu/?zoom=15&lat=${inspectedSite.lat}&lng=${inspectedSite.lng}&datasetId=S2_L2A_CDAS`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1 shrink-0"
-                >
-                  Open Live 5-Day Sentinel View <ExternalLink size={11} />
-                </a>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={generateAiSentinelReport}
+                    disabled={loadingAiReport}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-black flex items-center gap-1 shadow-sm"
+                  >
+                    <Sparkles size={12} /> {loadingAiReport ? 'Analyzing...' : 'AI Sentinel Report'}
+                  </button>
+                  <a
+                    href={`https://browser.dataspace.copernicus.eu/?zoom=15&lat=${inspectedSite.lat}&lng=${inspectedSite.lng}&datasetId=S2_L2A_CDAS`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1 shrink-0"
+                  >
+                    Open Live 5-Day Sentinel View <ExternalLink size={11} />
+                  </a>
+                </div>
               </div>
+
+              {/* AI Sentinel-2 Site Progress Report Output */}
+              {aiReport && (
+                <div className="p-3.5 rounded-2xl bg-indigo-950/60 border border-indigo-400/40 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                      <Sparkles size={13} /> Eagle Eye AI Agent · Site Change Report
+                    </span>
+                    <span className="font-mono text-[10px] text-indigo-200/80">{aiReport.provider}</span>
+                  </div>
+                  <div className="text-xs text-slate-100 leading-relaxed whitespace-pre-line">
+                    {aiReport.report}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </form>
