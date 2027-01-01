@@ -17,12 +17,12 @@
 @if(p!=null || rows.Count>0){
 <form class="panel bar" method="get"><label class="grow">Published project and reporting period
 <select name="release">
-@foreach(var r in rows){<option value="@r.Id" selected="@(r.Id==p?.Id)">@r.State · @r.Year · Q@r.Quarter · @r.Stage · @r.Project · @r.Agency</option>}
+@foreach(var r in rows){<option value="@r.Id" selected="@(r.Id==p?.Id)">@r.State · @r.Year · Q@(r.Quarter) · @r.Stage · @r.Project · @r.Agency</option>}
 </select></label><button>View release</button></form>}
 @if(p==null){
 <section class="panel" id="results"><h2>No published return available</h2><p id="sources">Figures and source references will appear after independent review and publication.</p></section>
 }else{
-<section id="results"><div class="bar"><h2>@p.Project</h2><small>@p.State / @p.Agency / Q@p.Quarter @p.Year</small></div>
+<section id="results"><div class="bar"><h2>@p.Project</h2><small>@p.State / @p.Agency / Q@(p.Quarter) @p.Year</small></div>
 <div class="metrics">
 @foreach(var item in new[]{(p.Stage+" annual budget",p.Approved),("Spent through Q"+p.Quarter,p.Spent),("Budget remaining",p.Remaining),("Funds released",p.Released)}){
 <a class="panel" href="#sources">@item.Item1<strong>@Money(item.Item2)</strong></a>}
@@ -37,7 +37,7 @@
 <p class="notice">Physical delivery is unverified. Spending alone cannot establish what was delivered.</p>
 </article>
 <article class="panel" id="sources"><small>SOURCE &amp; METHOD</small><h2>@p.Source</h2>
-<p>CSV row @p.Row · @p.Stage budget · Q@p.Quarter cumulative</p>
+<p>CSV row @p.Row · @p.Stage budget · Q@(p.Quarter) cumulative</p>
 <details><summary>Reproduce these figures</summary><p>Divide year-to-date spending by the annual amount and multiply by 100. Subtract spending from the annual amount for the remaining allocation. Missing releases stay unknown.</p><p>Release @p.Id · @p.Published.ToString("u")</p></details>
 <div class="bar"><a class="btn" href="/download/@p.Id">Download CSV ↓</a><a href="/?release=@p.Id">Release link</a></div></article></div></section>
 }

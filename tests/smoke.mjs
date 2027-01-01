@@ -68,7 +68,10 @@ assert.doesNotMatch(body,/Private review|events|hash|raw|actor/i)
 const cells=(await request('','/download/'+id)).split('\n')[1].split(',')
 assert.equal(cells[9],'')
 assert.deepEqual([8,10,11].map(i=>Number(cells[i])),[40000000,40,60000000])
-assert.match(await request('','/?release='+id),/40%/)
+const page=await request('','/?release='+id)
+assert.match(page,/40%/)
+assert.match(page,/Q3 cumulative/)
+assert.doesNotMatch(page,/Q@/)
 const saved={...cookies.steward}
 await send('steward',{command:'Logout'})
 cookies.steward=saved
