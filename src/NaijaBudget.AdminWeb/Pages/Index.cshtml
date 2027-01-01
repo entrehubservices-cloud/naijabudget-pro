@@ -1,0 +1,34 @@
+@page
+@model DeskModel
+@using NaijaBudget.Domain
+@{string Money(decimal? n)=>n.HasValue?"₦"+n.Value.ToString("#,##0.##"):"Unknown";}
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Work queue · Staff</title><link rel="stylesheet" href="/site.css"></head>
+<body><a href="#main" class="skip">Skip to work queue</a><div class="desk"><aside>
+<div class="brand"><b>₦</b> NaijaBudget Pro</div><div class="bar"><span class="badge">Private · @Model.Actor.Role</span></div>
+<nav><a href="#main">Work queue</a>@if(Model.Actor.Role=="Steward"){<a href="#intake">Data intake</a>}<a href="#history">Release history</a></nav>
+<form method="post"><button class="ghost" name="command" value="Logout">Sign out</button></form></aside>
+<main id="main"><small>@Model.Actor.State / Fiscal operations</small><h1>Review quarterly returns</h1>
+<p>Use only fictional records. Notes and original files stay in this workspace.</p>
+@if(Model.Error!=null){<p role="alert" class="notice">@Model.Error</p>}
+<div class="metrics">@foreach(var stage in new[]{"Draft","Submitted","Approved","Published"}){<a href="#queue" class="panel">@stage<strong>@Model.Items.Count(d=>d.Status==stage)</strong></a>}</div>
+@if(Model.Actor.Role=="Steward"){
+<form id="intake" method="post" class="panel" enctype="multipart/form-data">
+<small>Data intake</small><h2>Import a single project</h2><p>UTF-8 CSV · One row · Maximum 8 KiB · <a href="/template.csv">Download fictional example</a></p>
+<div class="bar"><label class="grow">Quarterly return<input type="file" name="file" accept=".csv" required></label><button name="command" value="Import">Save draft</button></div></form>}
+<section id="queue"><h2>Work queue</h2>
+@if(!Model.Items.Any(d=>d.Status!="Published")){<p>No outstanding returns.</p>}
+@foreach(var d in Model.Items.Where(d=>d.Status!="Published")){
+<article class="panel"><small>@d.Status · @d.Stage · Q@(d.Quarter) @d.Year</small><h2>@d.Project</h2>
+<div class="split"><article><h3>Original source</h3><p>@d.Source · CSV row 2</p><pre>@d.Raw</pre><details><summary>File fingerprint</summary>SHA-256 @d.Hash</details></article>
+<article><h3>Extracted values</h3><dl><dt>Agency</dt><dd>@d.Agency</dd><dt>Annual allocation</dt><dd>@Money(d.Approved)</dd><dt>Year-to-date spending</dt><dd>@Money(d.Spent)</dd><dt>Released</dt><dd>@Money(d.Released)</dd><dt>Execution</dt><dd>@(Fiscal.Percent(d.Spent,d.Approved) is decimal n?n.ToString("0.##")+"%":"Unknown")</dd></dl></article></div>
+@if(d.Spent>d.Approved||d.Spent>d.Released){<p class="notice">Check spending against the amount budgeted and released.</p>}
+<details><summary>Decision history</summary>@foreach(var e in d.Events){<p>@e.At.ToString("u") · @e.Actor · @e.Action · @e.Note</p>}</details>
+@{var action=(Model.Actor.Role,d.Status) switch {("Steward","Draft")=>"Submit",("Analyst","Submitted")=>"Approve",("Publisher","Approved")=>"Publish",_=>""};}
+@if(action!=""){
+<form method="post"><input name="id" type="hidden" value="@d.Id"><label>Decision note<textarea required minlength="3" maxlength="400" name="note"></textarea></label>
+<div class="bar"><button name="command" value="@action">@action @(action=="Submit"?"for review":action=="Approve"?"for publication":"release")</button>
+@if(action!="Submit"){<button class="ghost" name="command" value="Return">Return for correction</button>}</div></form>}
+</article>}</section>
+<section id="history"><h2>Release history</h2>
+@foreach(var d in Model.Items.Where(d=>d.Status=="Published")){<details class="panel"><summary>@d.Project · Q@(d.Quarter) @d.Year · @d.Stage</summary><p>@d.Id · @d.Source · row 2</p>@foreach(var e in d.Events){<p>@e.At.ToString("u") · @e.Actor · @e.Action · @e.Note</p>}</details>}
+</section></main></div></body></html>

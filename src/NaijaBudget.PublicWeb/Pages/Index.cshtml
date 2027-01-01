@@ -1,0 +1,44 @@
+@page
+@inject Feed Feed
+@using System.Globalization
+@{
+ var rows=await Feed.Read();
+ var key=Request.Query["release"].ToString();
+ var p=key==""?rows.FirstOrDefault():rows.SingleOrDefault(x=>x.Id.ToString()==key);
+ string Money(decimal? v)=>v==null?"Unknown":"₦"+v.Value.ToString("#,##0.##",CultureInfo.InvariantCulture);
+}
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Budget explorer · NaijaBudget Pro</title><link rel="stylesheet" href="/site.css"></head>
+<body><a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap bar"><a class="brand" href="/"><b>₦</b> NaijaBudget Pro</a><nav><a href="#main">Explore</a><a href="#results">Performance</a><a href="#sources">Sources</a></nav><span class="badge">Test edition</span></div></header>
+<main id="main" class="wrap">
+<div class="intro"><small>PUBLIC FINANCE &nbsp; / &nbsp; PROJECT EXPLORER</small>
+<h1>Follow spending on a project</h1><p>Explore a fictional quarterly return. All amounts are in Nigerian naira.</p></div>
+@if(p!=null || rows.Count>0){
+<form class="panel bar" method="get"><label class="grow">Published project and reporting period
+<select name="release">
+@foreach(var r in rows){<option value="@r.Id" selected="@(r.Id==p?.Id)">@r.State · @r.Year · Q@r.Quarter · @r.Stage · @r.Project · @r.Agency</option>}
+</select></label><button>View release</button></form>}
+@if(p==null){
+<section class="panel" id="results"><h2>No published return available</h2><p id="sources">Figures and source references will appear after independent review and publication.</p></section>
+}else{
+<section id="results"><div class="bar"><h2>@p.Project</h2><small>@p.State / @p.Agency / Q@p.Quarter @p.Year</small></div>
+<div class="metrics">
+@foreach(var item in new[]{(p.Stage+" annual budget",p.Approved),("Spent through Q"+p.Quarter,p.Spent),("Budget remaining",p.Remaining),("Funds released",p.Released)}){
+<a class="panel" href="#sources">@item.Item1<strong>@Money(item.Item2)</strong></a>}
+</div>
+<div class="split"><article class="panel">
+<small>BUDGET EXECUTION</small>
+@if(p.Execution is decimal score){
+<h2 class="score">@score.ToString("0.##")%</h2>
+<progress aria-label="Annual budget spent" max="100" value="@Math.Clamp(score,0,100).ToString(CultureInfo.InvariantCulture)"></progress>
+<p>@Money(p.Spent) spent against @Money(p.Approved) allocated for the year.</p>
+}else{<h2>Unavailable</h2><p>A positive budget and reported spending are required.</p>}
+<p class="notice">Physical delivery is unverified. Spending alone cannot establish what was delivered.</p>
+</article>
+<article class="panel" id="sources"><small>SOURCE &amp; METHOD</small><h2>@p.Source</h2>
+<p>CSV row @p.Row · @p.Stage budget · Q@p.Quarter cumulative</p>
+<details><summary>Reproduce these figures</summary><p>Divide year-to-date spending by the annual amount and multiply by 100. Subtract spending from the annual amount for the remaining allocation. Missing releases stay unknown.</p><p>Release @p.Id · @p.Published.ToString("u")</p></details>
+<div class="bar"><a class="btn" href="/download/@p.Id">Download CSV ↓</a><a href="/?release=@p.Id">Release link</a></div></article></div></section>
+}
+<footer>NaijaBudget Pro &nbsp; / &nbsp; Fictional data for testing only</footer></main></body></html>

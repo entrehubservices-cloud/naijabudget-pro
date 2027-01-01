@@ -1,0 +1,44 @@
+name: nb-test
+services:
+  pg:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${OWNER_PASSWORD:?set owner password}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 12
+  migrate:
+    build: &admin
+      context: ..
+      dockerfile: deploy/AdminWeb.Dockerfile
+    depends_on:
+      pg: {condition: service_healthy}
+    entrypoint: ["dotnet","/migrate/NaijaBudget.Worker.dll","migrate","001.sql"]
+    environment:
+      MIGRATION_DB: "Host=pg;Username=postgres;Database=postgres;Password=${OWNER_PASSWORD}"
+      NB_TEST_DATABASE: "yes"
+      READER_PASSWORD: ${READER_PASSWORD:?set reader password}
+      STAFF_PASSWORD: ${STAFF_PASSWORD:?set staff password}
+  public:
+    build:
+      context: ..
+      dockerfile: deploy/PublicWeb.Dockerfile
+    ports: ["127.0.0.1:5071:8080"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    environment:
+      READER_DB: "Host=pg;Database=postgres;Username=nb_reader;Password=${READER_PASSWORD}"
+  admin:
+    build: *admin
+    ports: ["127.0.0.1:5073:8443"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    volumes:
+      - "${TLS_FILE:?set certificate path}:/tls/site.pfx:ro"
+    environment:
+      ASPNETCORE_URLS: https://+:8443
+      ASPNETCORE_Kestrel__Certificates__Default__Path: /tls/site.pfx
+      ASPNETCORE_Kestrel__Certificates__Default__Password: ${TLS_PASSWORD:?set certificate password}
+      STAFF_INVITES: ${STAFF_INVITES:?set generated invitations}
+      STAFF_DB: "Host=pg;Database=postgres;Username=nb_staff;Password=${STAFF_PASSWORD}"

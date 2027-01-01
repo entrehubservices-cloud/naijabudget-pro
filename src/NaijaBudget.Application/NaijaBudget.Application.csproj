@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+<ItemGroup>
+<ProjectReference Include="../NaijaBudget.Domain/NaijaBudget.Domain.csproj" />
+<ProjectReference Include="../NaijaBudget.Contracts/NaijaBudget.Contracts.csproj" />
+
+
+</ItemGroup>
+</Project>

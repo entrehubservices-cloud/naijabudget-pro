@@ -1,0 +1,11 @@
+<Solution>
+  <Project Path="src/NaijaBudget.Domain/NaijaBudget.Domain.csproj" />
+  <Project Path="src/NaijaBudget.Contracts/NaijaBudget.Contracts.csproj" />
+  <Project Path="src/NaijaBudget.Application/NaijaBudget.Application.csproj" />
+  <Project Path="src/NaijaBudget.Infrastructure/NaijaBudget.Infrastructure.csproj" />
+  <Project Path="src/NaijaBudget.PublicWeb/NaijaBudget.PublicWeb.csproj" />
+  <Project Path="src/NaijaBudget.AdminWeb/NaijaBudget.AdminWeb.csproj" />
+  <Project Path="src/NaijaBudget.SharedUI/NaijaBudget.SharedUI.csproj" />
+  <Project Path="src/NaijaBudget.Worker/NaijaBudget.Worker.csproj" />
+  <Project Path="tests/Domain.Tests/Domain.Tests.csproj" />
+</Solution>

@@ -1,0 +1,7 @@
+@page
+@model LoginModel
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Staff sign-in · NaijaBudget Pro</title><link rel="stylesheet" href="/site.css"></head>
+<body><header><div class="wrap bar"><span class="brand"><b>₦</b> NaijaBudget Pro</span><span class="badge">Private test site</span></div></header>
+<main class="login panel"><small>Administration</small><h1>Staff sign-in</h1><p>Use your invitation and authenticator app to open the review queue.</p>
+@if(Model.Failed){<p role="alert" class="notice">Sign-in failed. Check your details and use a fresh code.</p>}
+<form method="post"><label>Staff ID<input name="username" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label>Authenticator code<input name="code" inputmode="numeric" required pattern="[0-9]{6}" autocomplete="one-time-code"></label><button>Open work queue</button></form><small>Demo records only</small></main></body></html>
